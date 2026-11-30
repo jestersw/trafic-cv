@@ -55,3 +55,73 @@ class KalmanBoxFilter:
     @property
     def box(self) -> np.ndarray:
         return x_to_xyxy(self.x)
+
+
+CHI2_95_4DOF = 9.4877
+
+
+def xyxy_to_xyah(b: np.ndarray) -> np.ndarray:
+    w, h = b[2] - b[0], b[3] - b[1]
+    return np.array([b[0] + w / 2, b[1] + h / 2, w / max(h, 1e-6), h])
+
+
+def xyah_to_xyxy(m: np.ndarray) -> np.ndarray:
+    w = m[2] * m[3]
+    return np.array([m[0] - w / 2, m[1] - m[3] / 2, m[0] + w / 2, m[1] + m[3] / 2])
+
+
+class KalmanXYAH:
+    __slots__ = ("mean", "cov")
+
+    F = np.eye(8)
+    F[:4, 4:] = np.eye(4)
+    H = np.eye(4, 8)
+    WP = 1.0 / 20
+    WV = 1.0 / 160
+
+    def __init__(self, box_xyxy: np.ndarray) -> None:
+        z = xyxy_to_xyah(box_xyxy)
+        h = z[3]
+        self.mean = np.r_[z, np.zeros(4)]
+        std = np.array(
+            [2 * self.WP * h, 2 * self.WP * h, 1e-2, 2 * self.WP * h]
+            + [10 * self.WV * h, 10 * self.WV * h, 1e-5, 10 * self.WV * h]
+        )
+        self.cov = np.diag(std**2)
+
+    def predict(self) -> np.ndarray:
+        h = self.mean[3]
+        q = np.array(
+            [self.WP * h, self.WP * h, 1e-2, self.WP * h, self.WV * h, self.WV * h, 1e-5]
+            + [self.WV * h]
+        )
+        self.mean = self.F @ self.mean
+        self.cov = self.F @ self.cov @ self.F.T + np.diag(q**2)
+        return self.box
+
+    def project(self) -> tuple[np.ndarray, np.ndarray]:
+        h = self.mean[3]
+        r = np.array([self.WP * h, self.WP * h, 1e-1, self.WP * h])
+        return self.mean[:4], self.cov[:4, :4] + np.diag(r**2)
+
+    def update(self, box_xyxy: np.ndarray) -> None:
+        z = xyxy_to_xyah(box_xyxy)
+        m, s = self.project()
+        k = np.linalg.solve(s, self.cov[:4, :]).T
+        self.mean = self.mean + k @ (z - m)
+        self.cov = self.cov - k @ s @ k.T
+
+    def gating_distance(self, boxes_xyxy: np.ndarray) -> np.ndarray:
+        if len(boxes_xyxy) == 0:
+            return np.empty(0)
+        m, s = self.project()
+        b = boxes_xyxy
+        w, h = b[:, 2] - b[:, 0], b[:, 3] - b[:, 1]
+        z = np.c_[b[:, 0] + w / 2, b[:, 1] + h / 2, w / np.maximum(h, 1e-6), h]
+        chol = np.linalg.cholesky(s)
+        d = np.linalg.solve(chol, (z - m).T)
+        return (d**2).sum(axis=0)
+
+    @property
+    def box(self) -> np.ndarray:
+        return xyah_to_xyxy(self.mean)

@@ -1,8 +1,9 @@
 from traffic_cv.tracking.base import Tracker
 from traffic_cv.tracking.bytetrack import ByteTrack
+from traffic_cv.tracking.deepsort import DeepSORT
 from traffic_cv.tracking.sort import SORT
 
-TRACKERS = {"bytetrack": ByteTrack, "sort": SORT}
+TRACKERS = {"bytetrack": ByteTrack, "sort": SORT, "deepsort": DeepSORT}
 
 try:
     import traffic_rs
@@ -20,4 +21,4 @@ def build_tracker(name: str, **kwargs) -> Tracker:
         raise ValueError(f"unknown tracker {name!r}, choose from {sorted(TRACKERS)}") from None
 
 
-__all__ = ["SORT", "TRACKERS", "ByteTrack", "Tracker", "build_tracker"]
+__all__ = ["SORT", "TRACKERS", "ByteTrack", "DeepSORT", "Tracker", "build_tracker"]

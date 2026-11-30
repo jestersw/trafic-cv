@@ -31,8 +31,11 @@ class Detector:
         return dict(self.model.names)
 
     def __call__(self, frame: np.ndarray) -> np.ndarray:
-        r = self.model.predict(
-            frame,
+        return self.batch([frame])[0]
+
+    def batch(self, frames: list[np.ndarray]) -> list[np.ndarray]:
+        results = self.model.predict(
+            frames,
             conf=self.conf,
             iou=self.iou,
             imgsz=self.imgsz,
@@ -40,7 +43,11 @@ class Detector:
             half=self.half,
             classes=self.class_ids,
             verbose=False,
-        )[0]
+        )
+        return [self._to_array(r) for r in results]
+
+    @staticmethod
+    def _to_array(r) -> np.ndarray:
         b = r.boxes
         if b is None or len(b) == 0:
             return np.empty((0, 6))

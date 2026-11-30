@@ -14,6 +14,7 @@ import numpy as np
 from tqdm import tqdm
 
 from traffic_cv.events import DwellZone, EventWriter, LineCounter
+from traffic_cv.reid.embedder import with_embeddings
 from traffic_cv.tracking import Tracker
 from traffic_cv.viz import draw
 
@@ -23,6 +24,7 @@ class RunStats:
     frames: int = 0
     seconds: float = 0.0
     det_ms: list[float] = field(default_factory=list)
+    reid_ms: list[float] = field(default_factory=list)
     trk_ms: list[float] = field(default_factory=list)
     frame_ms: list[float] = field(default_factory=list)
 
@@ -39,6 +41,7 @@ class RunStats:
             "fps_end_to_end": round(self.fps, 2),
             "detector_ms_p50": pct(self.det_ms, 50),
             "detector_ms_p95": pct(self.det_ms, 95),
+            "reid_ms_p50": pct(self.reid_ms, 50),
             "tracker_ms_p50": pct(self.trk_ms, 50),
             "frame_ms_p50": pct(self.frame_ms, 50),
             "frame_ms_p95": pct(self.frame_ms, 95),
@@ -63,8 +66,13 @@ def run_video(
     tracks_path: str | Path | None = None,
     show: bool = False,
     max_frames: int | None = None,
+    embedder=None,
 ) -> dict:
     zones = zones or []
+    needs_emb = getattr(tracker, "needs_embeddings", False)
+    if needs_emb and embedder is None:
+        raise ValueError("this tracker needs a ReID model, pass --reid")
+    min_score = getattr(tracker, "min_score", 0.0)
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
         raise FileNotFoundError(f"cannot open video {video}")
@@ -98,10 +106,15 @@ def run_video(
                 t0 = time.perf_counter()
                 dets = detector(frame)
                 t1 = time.perf_counter()
+                if needs_emb:
+                    dets = dets[dets[:, 4] >= min_score]
+                    dets = with_embeddings(dets, frame, embedder)
+                    stats.reid_ms.append((time.perf_counter() - t1) * 1e3)
+                t_trk = time.perf_counter()
                 tracks = tracker.update(dets)
                 t2 = time.perf_counter()
                 stats.det_ms.append((t1 - t0) * 1e3)
-                stats.trk_ms.append((t2 - t1) * 1e3)
+                stats.trk_ms.append((t2 - t_trk) * 1e3)
 
                 events = []
                 for c in (*lines, *zones):

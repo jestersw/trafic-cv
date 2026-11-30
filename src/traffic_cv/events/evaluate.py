@@ -15,8 +15,10 @@ from traffic_cv.tracking.evaluate import (
     MotSequence,
     _covered_by_ignored,
     detect_sequence,
+    load_embeddings,
     load_mot_sequence,
     run_tracker,
+    tracker_inputs,
 )
 
 DIRECTIONS = ("in", "out")
@@ -151,13 +153,15 @@ def evaluate(
     trackers: list[str],
     names: list[str],
     margin: float = 0.0,
+    embs: dict[str, list[np.ndarray]] | None = None,
 ) -> dict:
     gt = {s.name: count_line(gt_frames(s), lines[s.name], names, s.ignored) for s in seqs}
     report: dict = {}
     for name in trackers:
         per_seq = {}
         for s in seqs:
-            hyp, _ = run_tracker(build_tracker(name), dets[s.name])
+            inputs = tracker_inputs(name, dets[s.name], embs.get(s.name) if embs else None)
+            hyp, _ = run_tracker(build_tracker(name), inputs)
             pred = count_line(hyp_frames(s, hyp), lines[s.name], names, s.ignored, margin=margin)
             per_seq[s.name] = {"line": lines[s.name], "gt": gt[s.name], "pred": pred}
         report[name] = {"overall": errors(per_seq, names), "per_sequence": per_seq}
@@ -201,6 +205,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--conf", type=float, default=0.1)
     ap.add_argument("--imgsz", type=int, default=640)
     ap.add_argument("--device", default=None)
+    ap.add_argument("--reid", default=None, help="ReID weights (.onnx/.pt) for deepsort")
+    ap.add_argument("--reid-device", default="cpu")
     ap.add_argument("--suggest-lines", action="store_true")
     ap.add_argument("--out", default="reports/counting")
     args = ap.parse_args(argv)
@@ -223,17 +229,20 @@ def main(argv: list[str] | None = None) -> None:
 
     cache = Path("outputs/dets") / Path(args.weights).stem / mot_root.name
     detector = None
-    if not all((cache / f"{s.name}.npz").exists() for s in seqs):
+    if not all(
+        (cache / f"{s.name}.npy").exists() or (cache / f"{s.name}.npz").exists() for s in seqs
+    ):
         from traffic_cv.detection.detector import Detector
 
         detector = Detector(args.weights, conf=args.conf, imgsz=args.imgsz, device=args.device)
     dets = {s.name: detect_sequence(detector, s, cache) for s in seqs}
 
     margin = float(cfg.get("margin", 0.0))
-    report = evaluate(seqs, dets, cfg["lines"], args.trackers, names, margin)
+    embs = load_embeddings(args.reid, args.reid_device, seqs, dets, cache)
+    report = evaluate(seqs, dets, cfg["lines"], args.trackers, names, margin, embs)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    report_out = {**report, "_meta": {"weights": args.weights, "margin": margin}}
+    report_out = {**report, "_meta": {"weights": args.weights, "margin": margin, "reid": args.reid}}
     (out / "metrics.json").write_text(json.dumps(report_out, indent=2))
     table = compare_table(report, names)
     best = min(report, key=lambda k: report[k]["overall"]["wape_direction"])

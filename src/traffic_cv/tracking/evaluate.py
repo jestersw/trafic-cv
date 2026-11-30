@@ -50,16 +50,20 @@ def load_mot_sequence(seq_dir: Path, repo_root: Path = Path(".")) -> MotSequence
         im_dir = repo_root / im_dir
     seq = MotSequence(s["name"], im_dir, int(s["seqLength"]))
 
+    ign = seq_dir / "ignored_regions.json"
+    if ign.exists():
+        seq.ignored = np.asarray(json.loads(ign.read_text()), dtype=float).reshape(-1, 4)
+
     gt_path = seq_dir / "gt" / "gt.txt"
     raw = (
         np.loadtxt(gt_path, delimiter=",", ndmin=2) if gt_path.stat().st_size else np.empty((0, 9))
     )
-    for frame in np.unique(raw[:, 0]).astype(int):
-        seq.gt[int(frame)] = raw[raw[:, 0] == frame][:, 1:]
-
-    ign = seq_dir / "ignored_regions.json"
-    if ign.exists():
-        seq.ignored = np.asarray(json.loads(ign.read_text()), dtype=float).reshape(-1, 4)
+    raw = raw[np.argsort(raw[:, 0], kind="stable")]
+    xyxy = np.c_[raw[:, 2:4], raw[:, 2:4] + raw[:, 4:6]]
+    raw = raw[~_covered_by_ignored(xyxy, seq.ignored)]
+    frames, starts = np.unique(raw[:, 0].astype(int), return_index=True)
+    for frame, part in zip(frames, np.split(raw[:, 1:], starts[1:]), strict=True):
+        seq.gt[int(frame)] = part
     return seq
 
 
@@ -73,27 +77,106 @@ def _covered_by_ignored(xyxy: np.ndarray, ignored: np.ndarray, thr: float = 0.5)
     return ((iw * ih) / area >= thr).any(axis=1)
 
 
-def detect_sequence(
-    detector: Callable[[np.ndarray], np.ndarray], seq: MotSequence, cache: Path | None = None
-) -> list[np.ndarray]:
-    cache_file = cache / f"{seq.name}.npz" if cache else None
-    if cache_file and cache_file.exists():
-        z = np.load(cache_file)
-        return [z[f"f{i}"] for i in range(1, seq.length + 1)]
+def split_frames(flat: np.ndarray, length: int) -> list[np.ndarray]:
+    flat = flat[np.argsort(flat[:, 0], kind="stable")]
+    bounds = np.searchsorted(flat[:, 0], np.arange(1, length + 2))
+    return [flat[bounds[i] : bounds[i + 1], 1:] for i in range(length)]
+
+
+def flatten_frames(per_frame: list[np.ndarray]) -> np.ndarray:
+    parts = [np.c_[np.full(len(d), i), d] for i, d in enumerate(per_frame, start=1) if len(d)]
+    width = 1 + (per_frame[0].shape[1] if per_frame else 6)
+    return np.concatenate(parts) if parts else np.empty((0, width))
+
+
+def read_frames(paths: list[Path], workers: int = 8):
+    from concurrent.futures import ThreadPoolExecutor
 
     import cv2
+
+    with ThreadPoolExecutor(workers) as ex:
+        yield from ex.map(lambda p: cv2.imread(str(p)), paths)
+
+
+def detect_sequence(
+    detector: Callable[[np.ndarray], np.ndarray] | None,
+    seq: MotSequence,
+    cache: Path | None = None,
+    batch: int = 16,
+) -> list[np.ndarray]:
+    flat_file = cache / f"{seq.name}.npy" if cache else None
+    if flat_file and flat_file.exists():
+        return split_frames(np.load(flat_file), seq.length)
+    legacy = cache / f"{seq.name}.npz" if cache else None
+    if legacy and legacy.exists():
+        z = np.load(legacy)
+        dets = [z[f"f{i}"].reshape(-1, 6) for i in range(1, seq.length + 1)]
+        np.save(flat_file, flatten_frames(dets))
+        return dets
+    if detector is None:
+        raise FileNotFoundError(f"no cached detections for {seq.name} in {cache}")
+
     from tqdm import tqdm
 
-    dets = []
-    for frame in tqdm(range(1, seq.length + 1), desc=f"detect {seq.name}", leave=False):
-        img = cv2.imread(str(seq.frame_path(frame)))
+    paths = [seq.frame_path(f) for f in range(1, seq.length + 1)]
+    call_batch = getattr(detector, "batch", None)
+    dets: list[np.ndarray] = []
+    buf: list[np.ndarray] = []
+    bar = tqdm(total=seq.length, desc=f"detect {seq.name}", leave=False)
+    for path, img in zip(paths, read_frames(paths), strict=True):
         if img is None:
-            raise FileNotFoundError(seq.frame_path(frame))
-        dets.append(np.asarray(detector(img), dtype=np.float64).reshape(-1, 6))
+            raise FileNotFoundError(path)
+        buf.append(img)
+        if len(buf) == batch or len(dets) + len(buf) == seq.length:
+            out = call_batch(buf) if call_batch else [detector(im) for im in buf]
+            dets += [np.asarray(d, dtype=np.float64).reshape(-1, 6) for d in out]
+            bar.update(len(buf))
+            buf = []
+    bar.close()
+    if flat_file:
+        flat_file.parent.mkdir(parents=True, exist_ok=True)
+        np.save(flat_file, flatten_frames(dets))
+    return dets
+
+
+EMB_MIN_SCORE = 0.3
+
+
+def embed_sequence(
+    embedder, seq: MotSequence, dets: list[np.ndarray], cache: Path | None = None
+) -> list[np.ndarray]:
+    cache_file = cache / f"{seq.name}.npy" if cache else None
+    if cache_file and cache_file.exists():
+        flat = np.load(cache_file).astype(np.float32)
+        return [e[:, 6:] for e in split_frames(flat, seq.length)]
+    if embedder is None:
+        raise FileNotFoundError(f"no cached embeddings for {seq.name} in {cache}")
+
+    from tqdm import tqdm
+
+    paths = [seq.frame_path(f) for f in range(1, seq.length + 1)]
+    embs: list[np.ndarray] = []
+    dim = None
+    for d, img in tqdm(
+        zip(dets, read_frames(paths), strict=True),
+        total=seq.length,
+        desc=f"embed {seq.name}",
+        leave=False,
+    ):
+        keep = d[:, 4] >= EMB_MIN_SCORE
+        e, _ = embedder(img, d[keep])
+        dim = dim or (e.shape[1] if e.size else None)
+        full = np.zeros((len(d), dim or 1), np.float32)
+        if keep.any():
+            full[keep] = e
+        embs.append(full)
+    dim = dim or 1
+    embs = [e if e.shape[1] == dim else np.zeros((len(e), dim), np.float32) for e in embs]
     if cache_file:
         cache_file.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(cache_file, **{f"f{i + 1}": d for i, d in enumerate(dets)})
-    return dets
+        flat = flatten_frames([np.c_[d, e] for d, e in zip(dets, embs, strict=True)])
+        np.save(cache_file, flat.astype(np.float16))
+    return embs
 
 
 def run_tracker(tracker, dets: list[np.ndarray]) -> tuple[dict[int, np.ndarray], float]:
@@ -110,13 +193,12 @@ def accumulate(seq: MotSequence, hyp: dict[int, np.ndarray]):
     import motmetrics as mm
 
     acc = mm.MOTAccumulator(auto_id=False)
+    empty_g, empty_h = np.empty((0, 8)), np.empty((0, 7))
     for frame in range(1, seq.length + 1):
-        g = seq.gt.get(frame, np.empty((0, 5)))
-        g_xyxy = np.c_[g[:, 1:3], g[:, 1:3] + g[:, 3:5]] if len(g) else np.empty((0, 4))
-        g = g[~_covered_by_ignored(g_xyxy, seq.ignored)]
-
-        h = hyp.get(frame, np.empty((0, 7)))
-        h = h[~_covered_by_ignored(h[:, :4], seq.ignored)] if len(h) else h
+        g = seq.gt.get(frame, empty_g)
+        h = hyp.get(frame, empty_h)
+        if len(h):
+            h = h[~_covered_by_ignored(h[:, :4], seq.ignored)]
         g_xyxy = np.c_[g[:, 1:3], g[:, 1:3] + g[:, 3:5]] if len(g) else np.empty((0, 4))
         dist = match_distances(g_xyxy, h[:, :4] if len(h) else np.empty((0, 4)))
         acc.update(g[:, 0].astype(int).tolist(), h[:, 4].astype(int).tolist(), dist, frameid=frame)
@@ -140,11 +222,22 @@ def write_mot(path: Path, hyp: dict[int, np.ndarray]) -> None:
                 )
 
 
+def tracker_inputs(name: str, dets: list[np.ndarray], embs: list[np.ndarray] | None):
+    from traffic_cv.tracking import TRACKERS
+
+    if getattr(TRACKERS[name], "needs_embeddings", False):
+        if embs is None:
+            raise ValueError(f"{name} needs ReID embeddings, pass --reid")
+        return [np.c_[d, e] for d, e in zip(dets, embs, strict=True)]
+    return dets
+
+
 def evaluate(
     seqs: list[MotSequence],
     dets: dict[str, list[np.ndarray]],
     trackers: list[str],
     out: Path | None = None,
+    embs: dict[str, list[np.ndarray]] | None = None,
 ) -> dict:
     import motmetrics as mm
 
@@ -153,7 +246,8 @@ def evaluate(
     for name in trackers:
         accs, ms = [], []
         for seq in seqs:
-            hyp, t_ms = run_tracker(build_tracker(name), dets[seq.name])
+            inputs = tracker_inputs(name, dets[seq.name], embs.get(seq.name) if embs else None)
+            hyp, t_ms = run_tracker(build_tracker(name), inputs)
             accs.append(accumulate(seq, hyp))
             ms.append(t_ms)
             if out:
@@ -203,6 +297,18 @@ def compare_table(report: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def load_embeddings(reid, device, seqs, dets, det_cache: Path) -> dict | None:
+    if not reid:
+        return None
+    emb_cache = det_cache.parent / f"{det_cache.name}_emb_{Path(reid).stem}"
+    embedder = None
+    if not all((emb_cache / f"{s.name}.npy").exists() for s in seqs):
+        from traffic_cv.reid.embedder import ReIDEmbedder
+
+        embedder = ReIDEmbedder(reid, device=device)
+    return {s.name: embed_sequence(embedder, s, dets[s.name], emb_cache) for s in seqs}
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--weights", required=True)
@@ -215,6 +321,8 @@ def main(argv: list[str] | None = None) -> None:
         "--dets-cache", default=None, help="default: outputs/dets/<weights-stem>/<mot-root-name>"
     )
     ap.add_argument("--max-seqs", type=int, default=None, help="quick runs on a subset")
+    ap.add_argument("--reid", default=None, help="ReID weights (.onnx/.pt) for deepsort")
+    ap.add_argument("--reid-device", default="cpu")
     ap.add_argument("--out", default="reports/tracking")
     args = ap.parse_args(argv)
 
@@ -228,19 +336,23 @@ def main(argv: list[str] | None = None) -> None:
 
     cache = Path(args.dets_cache or Path("outputs/dets") / Path(args.weights).stem / mot_root.name)
     detector = None
-    if not all((cache / f"{s.name}.npz").exists() for s in seqs):
+    if not all(
+        (cache / f"{s.name}.npy").exists() or (cache / f"{s.name}.npz").exists() for s in seqs
+    ):
         from traffic_cv.detection.detector import Detector
 
         detector = Detector(args.weights, conf=args.conf, imgsz=args.imgsz, device=args.device)
     dets = {s.name: detect_sequence(detector, s, cache) for s in seqs}
+    embs = load_embeddings(args.reid, args.reid_device, seqs, dets, cache)
 
     out = Path(args.out)
-    report = evaluate(seqs, dets, args.trackers, out)
+    report = evaluate(seqs, dets, args.trackers, out, embs)
     report["_meta"] = {
         "weights": args.weights,
         "mot_root": str(mot_root),
         "sequences": len(seqs),
         "detector_conf": args.conf,
+        "reid": args.reid,
     }
     out.mkdir(parents=True, exist_ok=True)
     (out / "metrics.json").write_text(json.dumps(report, indent=2))

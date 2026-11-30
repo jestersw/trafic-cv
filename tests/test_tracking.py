@@ -75,4 +75,60 @@ def test_empty_input_and_reset():
 
 def test_unknown_tracker():
     with pytest.raises(ValueError):
-        build_tracker("deepsort")
+        build_tracker("strongsort")
+
+
+def _emb_dets(rows, embs):
+    return np.c_[np.array(rows, float), np.array(embs, float)]
+
+
+def test_kalman_xyah_roundtrip_and_gate():
+    from traffic_cv.tracking.kalman import KalmanXYAH
+
+    b = np.array([100.0, 50.0, 160.0, 90.0])
+    kf = KalmanXYAH(b)
+    np.testing.assert_allclose(kf.box, b)
+    for t in range(1, 15):
+        kf.predict()
+        kf.update(b + [5 * t, 0, 5 * t, 0])
+    kf.predict()
+    assert abs(kf.box[0] - (100 + 75)) < 3
+    near, far = kf.box[None], (kf.box + [300, 0, 300, 0])[None]
+    assert kf.gating_distance(near)[0] < 1.0 < kf.gating_distance(far)[0]
+
+
+def test_deepsort_reidentifies_after_occlusion():
+    from traffic_cv.tracking import DeepSORT
+
+    tr = DeepSORT(n_init=2, max_age=30)
+    ea, eb = [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]
+    ids_a, ids_b = set(), set()
+    for f in range(40):
+        rows, embs = [], []
+        if not 15 <= f < 22:
+            rows.append(det(50 + 4 * f, 100))
+            embs.append(ea)
+        rows.append(det(600 - 4 * f, 300, cls=1))
+        embs.append(eb)
+        for r in tr.update(_emb_dets(rows, embs)):
+            (ids_a if r[6] == 0 else ids_b).add(int(r[4]))
+    assert len(ids_a) == 1 and len(ids_b) == 1 and ids_a != ids_b
+
+
+def test_deepsort_appearance_prevents_swap():
+    from traffic_cv.tracking import DeepSORT
+
+    tr = DeepSORT(n_init=1)
+    ea, eb = [1.0, 0.0], [0.0, 1.0]
+    tr.update(_emb_dets([det(100, 100), det(400, 100, cls=1)], [ea, eb]))
+    out = tr.update(_emb_dets([det(104, 100), det(404, 100, cls=1)], [ea, eb]))
+    first = {int(r[6]): int(r[4]) for r in out}
+    out = tr.update(_emb_dets([det(108, 100, cls=1), det(408, 100)], [eb, ea]))
+    assert len(out) == 0 or {int(r[4]) for r in out} <= set(first.values())
+
+
+def test_deepsort_requires_embeddings():
+    from traffic_cv.tracking import DeepSORT
+
+    with pytest.raises(ValueError):
+        DeepSORT().update(np.array([det(0, 0)]))

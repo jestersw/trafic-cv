@@ -87,3 +87,30 @@ def test_select_tracks_filters_and_caps():
     assert list(t) == [("train", "S", 1)]
     frames = [int(r["frame"]) for r in t[("train", "S", 1)]]
     assert len(frames) == 10 and frames[0] == 1 and frames[-1] == 50
+
+
+def test_embedder_onnx_roundtrip(tmp_path):
+    pytest.importorskip("onnxruntime")
+    from traffic_cv.reid.embedder import ReIDEmbedder, with_embeddings
+    from traffic_cv.reid.export import export_onnx
+
+    net = ReIDNet(num_ids=5, widths=(8, 16, 16, 32), depths=(1, 1, 1, 1), feat_dim=32, emb_dim=16)
+    ckpt = {
+        "state_dict": net.state_dict(),
+        "model": {"widths": [8, 16, 16, 32], "depths": [1, 1, 1, 1], "feat_dim": 32, "emb_dim": 16},
+        "num_ids": 5,
+        "classes": ["car", "bus", "van", "others"],
+        "size": 64,
+    }
+    torch.save(ckpt, tmp_path / "r.pt")
+    info = export_onnx(tmp_path / "r.pt", tmp_path / "r.onnx")
+    assert info["max_abs_diff_embedding"] < 1e-4
+    frame = np.random.default_rng(0).integers(0, 255, (200, 300, 3), dtype=np.uint8)
+    dets = np.array([[10, 10, 60, 50, 0.9, 0], [100, 80, 180, 190, 0.8, 1]], float)
+    a = ReIDEmbedder(tmp_path / "r.onnx")
+    b = ReIDEmbedder(tmp_path / "r.pt")
+    ea, pa = a(frame, dets)
+    eb, _ = b(frame, dets)
+    assert ea.shape == (2, 16) and pa.shape == (2, 4)
+    np.testing.assert_allclose(ea, eb, atol=1e-4)
+    assert with_embeddings(dets, frame, a).shape == (2, 22)

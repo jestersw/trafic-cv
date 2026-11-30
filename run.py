@@ -43,6 +43,7 @@ def main(argv: list[str] | None = None) -> dict:
     )
     ap.add_argument("--dwell", type=float, default=5.0, help="seconds allowed in a zone")
     ap.add_argument("--tracker", default="bytetrack", choices=sorted(TRACKERS))
+    ap.add_argument("--reid", default=None, help="ReID weights (.onnx/.pt), needed by deepsort")
     ap.add_argument("--conf", type=float, default=0.1)
     ap.add_argument("--imgsz", type=int, default=640)
     ap.add_argument("--device", default=None, help="e.g. 0, cpu, mps")
@@ -71,6 +72,11 @@ def main(argv: list[str] | None = None) -> dict:
         classes=args.classes.split(",") if args.classes else None,
     )
     names = det.names
+    embedder = None
+    if args.reid:
+        from traffic_cv.reid.embedder import ReIDEmbedder
+
+        embedder = ReIDEmbedder(args.reid, device=args.device or "cpu")
     lines = [
         LineCounter(p1, p2, names, name=f"line{i + 1}") for i, (p1, p2) in enumerate(args.line)
     ]
@@ -90,8 +96,9 @@ def main(argv: list[str] | None = None) -> dict:
         tracks_path=out_dir / "tracks.txt",
         show=args.show,
         max_frames=args.max_frames,
+        embedder=embedder,
     )
-    summary.update(model=args.model, tracker=args.tracker)
+    summary.update(model=args.model, tracker=args.tracker, reid=args.reid)
     save_summary(summary, out_dir / "summary.json")
     print(json.dumps(summary, indent=2))
     return summary

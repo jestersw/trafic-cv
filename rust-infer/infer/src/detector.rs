@@ -26,7 +26,6 @@ pub struct Detector {
     pub max_det: usize,
     pub names: Vec<String>,
     buf: Vec<f32>,
-    lut: [f32; 256],
 }
 
 pub fn parse_names(s: &str) -> Vec<String> {
@@ -112,7 +111,6 @@ impl Detector {
             max_det: 300,
             names,
             buf: Vec::new(),
-            lut: std::array::from_fn(|i| i as f32 / 255.0),
         })
     }
 
@@ -157,7 +155,6 @@ impl Detector {
         self.buf.resize(3 * plane, 0.0);
         let (r, rest) = self.buf.split_at_mut(plane);
         let (g, b) = rest.split_at_mut(plane);
-        let lut = &self.lut;
         for (((px, r), g), b) in bytes
             .as_chunks::<3>()
             .0
@@ -166,9 +163,9 @@ impl Detector {
             .zip(g.iter_mut())
             .zip(b.iter_mut())
         {
-            *r = lut[px[2] as usize];
-            *g = lut[px[1] as usize];
-            *b = lut[px[0] as usize];
+            *r = px[2] as f32 / 255.0;
+            *g = px[1] as f32 / 255.0;
+            *b = px[0] as f32 / 255.0;
         }
         Ok(Letterbox { gain, left, top })
     }

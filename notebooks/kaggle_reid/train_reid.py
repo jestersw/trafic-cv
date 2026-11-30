@@ -23,12 +23,17 @@ os.chdir(WORK / "trafic-cv")
 sh(sys.executable, "-m", "pip", "install", "-q", "-e", ".[train,export]")
 sh("nvidia-smi")
 
-if not (DATA / "index.csv").exists():
+found = list(Path("/kaggle/input").glob("*/reid/index.csv")) + list(
+    Path("/kaggle/input").glob("*/*/reid/index.csv")
+)
+if found:
+    DATA = found[0].parent
+elif not (DATA / "index.csv").exists():
     archive = next(Path("/kaggle/input").rglob("reid.tar"))
     DATA.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive) as tf:
         tf.extractall(DATA.parent, filter="data")
-print("crops:", sum(1 for _ in DATA.rglob("*.jpg")), flush=True)
+print("crops:", DATA, sum(1 for _ in open(DATA / "index.csv")) - 1, flush=True)
 
 OUT.mkdir(exist_ok=True)
 os.environ["MLFLOW_TRACKING_URI"] = f"sqlite:///{OUT / 'mlflow_reid.db'}"

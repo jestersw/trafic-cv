@@ -1,6 +1,7 @@
 use numpy::{PyArray2, PyArrayMethods, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use traffic_core::deepsort::DeepSort;
 use traffic_core::tracker::{ByteTrack, Sort, Tracker};
 use traffic_core::Det;
 
@@ -92,9 +93,72 @@ impl PySort {
     }
 }
 
+#[pyclass(name = "DeepSORT", unsendable)]
+struct PyDeepSort(DeepSort);
+
+#[pymethods]
+impl PyDeepSort {
+    #[classattr]
+    fn needs_embeddings() -> bool {
+        true
+    }
+
+    #[new]
+    #[pyo3(signature = (max_cosine_distance=0.3, max_iou_distance=0.7, max_age=30, n_init=3, nn_budget=50, min_score=0.4, gating_lambda=0.0))]
+    fn new(
+        max_cosine_distance: f64,
+        max_iou_distance: f64,
+        max_age: u32,
+        n_init: u32,
+        nn_budget: usize,
+        min_score: f64,
+        gating_lambda: f64,
+    ) -> Self {
+        let mut t = DeepSort::default();
+        t.max_cosine_distance = max_cosine_distance;
+        t.max_iou_distance = max_iou_distance;
+        t.max_age = max_age;
+        t.n_init = n_init;
+        t.nn_budget = nn_budget;
+        t.min_score = min_score;
+        t.gating_lambda = gating_lambda;
+        Self(t)
+    }
+
+    #[getter]
+    fn min_score(&self) -> f64 {
+        self.0.min_score
+    }
+
+    fn update<'py>(
+        &mut self,
+        py: Python<'py>,
+        dets: PyReadonlyArray2<f64>,
+    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let v = dets.as_array();
+        if v.nrows() > 0 && v.ncols() <= 6 {
+            return Err(PyValueError::new_err(
+                "DeepSORT expects dets with embedding columns: (N, 6 + D)",
+            ));
+        }
+        let mut d = Vec::with_capacity(v.nrows());
+        let mut f = Vec::with_capacity(v.nrows());
+        for r in v.rows() {
+            d.push([r[0], r[1], r[2], r[3], r[4], r[5]]);
+            f.push(r.iter().skip(6).map(|x| *x as f32).collect());
+        }
+        to_array(py, self.0.update_with_features(&d, &f))
+    }
+
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+}
+
 #[pymodule]
 fn traffic_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyByteTrack>()?;
     m.add_class::<PySort>()?;
+    m.add_class::<PyDeepSort>()?;
     Ok(())
 }

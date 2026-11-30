@@ -1,5 +1,6 @@
 mod detector;
 mod draw;
+mod reid;
 
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -32,6 +33,8 @@ struct Args {
     lines: Vec<[f64; 4]>,
     #[arg(long, default_value = "bytetrack")]
     tracker: String,
+    #[arg(long)]
+    reid: Option<String>,
     #[arg(long, default_value_t = 0.1)]
     conf: f32,
     #[arg(long, default_value_t = 0.7)]
@@ -89,7 +92,15 @@ fn round2(v: f64) -> f64 {
 fn main() -> Result<()> {
     let args = Args::parse();
     let t_start = Instant::now();
-    let mut det = Detector::new(&args.model, &args.ep, args.threads, args.conf, args.iou)?;
+    let env = ort::init().build()?;
+    let mut det = Detector::new(
+        &env,
+        &args.model,
+        &args.ep,
+        args.threads,
+        args.conf,
+        args.iou,
+    )?;
     if det.names.is_empty() {
         det.names = ["car", "bus", "van", "others"]
             .iter()
@@ -98,6 +109,11 @@ fn main() -> Result<()> {
     }
     let mut trk =
         tracker::build(&args.tracker).ok_or_else(|| anyhow!("unknown tracker {}", args.tracker))?;
+    let mut reid = match (&args.reid, trk.needs_features()) {
+        (Some(path), _) => Some(reid::Reid::new(&env, path, &args.ep, args.threads)?),
+        (None, true) => return Err(anyhow!("tracker {} needs --reid", args.tracker)),
+        (None, false) => None,
+    };
     let mut counters: Vec<LineCounter> = args
         .lines
         .iter()
@@ -158,6 +174,7 @@ fn main() -> Result<()> {
     let load_ms = t_start.elapsed().as_secs_f64() * 1e3;
     let (mut pre, mut inf, mut post, mut trk_ms, mut total_ms) =
         (vec![], vec![], vec![], vec![], vec![]);
+    let mut reid_ms: Vec<f64> = vec![];
     let mut recent: std::collections::VecDeque<f64> = Default::default();
     let (ftx, frx) = mpsc::sync_channel::<Mat>(QUEUE_DEPTH);
     let max_frames = args.max_frames;
@@ -183,13 +200,28 @@ fn main() -> Result<()> {
         let lb = det.preprocess(&frame)?;
         let t1 = Instant::now();
         let (dets, inf_ms, post_ms) = det.detect(&lb, w, h)?;
-        let t3 = Instant::now();
-        let tracks = trk.update(&dets);
-        let t4 = Instant::now();
+        let t_reid = Instant::now();
+        let tracks = match reid.as_mut() {
+            Some(r) if trk.needs_features() => {
+                let min = trk.min_score();
+                let kept: Vec<_> = dets.iter().copied().filter(|d| d[4] >= min).collect();
+                let feats = r.embed(&frame, &kept)?;
+                reid_ms.push(t_reid.elapsed().as_secs_f64() * 1e3);
+                let t = Instant::now();
+                let out = trk.update_with_features(&kept, &feats);
+                trk_ms.push(t.elapsed().as_secs_f64() * 1e3);
+                out
+            }
+            _ => {
+                let t = Instant::now();
+                let out = trk.update(&dets);
+                trk_ms.push(t.elapsed().as_secs_f64() * 1e3);
+                out
+            }
+        };
         pre.push((t1 - t0).as_secs_f64() * 1e3);
         inf.push(inf_ms);
         post.push(post_ms);
-        trk_ms.push((t4 - t3).as_secs_f64() * 1e3);
 
         for c in counters.iter_mut() {
             for e in c.update(&tracks, idx, vfps) {
@@ -283,6 +315,7 @@ fn main() -> Result<()> {
         "video": args.video,
         "model": args.model,
         "tracker": args.tracker,
+        "reid": args.reid,
         "ep": args.ep,
         "counts": counts,
         "totals": totals,
@@ -294,6 +327,7 @@ fn main() -> Result<()> {
             "inference_ms_p50": round2(percentile(&mut inf.clone(), 50.0)),
             "inference_ms_p95": round2(percentile(&mut inf, 95.0)),
             "postprocess_ms_p50": round2(percentile(&mut post, 50.0)),
+            "reid_ms_p50": round2(percentile(&mut reid_ms, 50.0)),
             "tracker_ms_p50": round2(percentile(&mut trk_ms, 50.0)),
             "frame_ms_p50": round2(percentile(&mut total_ms.clone(), 50.0)),
             "frame_ms_p95": round2(percentile(&mut total_ms, 95.0)),

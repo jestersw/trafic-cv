@@ -109,6 +109,18 @@ fn boxes(dets: &[Det]) -> Vec<[f64; 4]> {
 pub trait Tracker {
     fn update(&mut self, dets: &[Det]) -> Vec<TrackRow>;
     fn reset(&mut self);
+
+    fn update_with_features(&mut self, dets: &[Det], _feats: &[Vec<f32>]) -> Vec<TrackRow> {
+        self.update(dets)
+    }
+
+    fn needs_features(&self) -> bool {
+        false
+    }
+
+    fn min_score(&self) -> f64 {
+        0.0
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -338,6 +350,7 @@ pub fn build(name: &str) -> Option<Box<dyn Tracker + Send>> {
     match name {
         "bytetrack" => Some(Box::new(ByteTrack::default())),
         "sort" => Some(Box::new(Sort::default())),
+        "deepsort" => Some(Box::new(crate::deepsort::DeepSort::default())),
         _ => None,
     }
 }

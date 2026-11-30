@@ -10,6 +10,8 @@ try:
 
     TRACKERS["bytetrack-rs"] = traffic_rs.ByteTrack
     TRACKERS["sort-rs"] = traffic_rs.SORT
+    if hasattr(traffic_rs, "DeepSORT"):
+        TRACKERS["deepsort-rs"] = traffic_rs.DeepSORT
 except ImportError:
     pass
 

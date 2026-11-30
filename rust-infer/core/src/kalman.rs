@@ -24,7 +24,7 @@ fn mul7(a: &M7, b: &M7) -> M7 {
     r
 }
 
-fn inv4(m: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
+pub(crate) fn inv4(m: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
     let mut a = [[0.0; 8]; 4];
     for i in 0..4 {
         a[i][..4].copy_from_slice(&m[i]);

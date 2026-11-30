@@ -132,3 +132,28 @@ def test_deepsort_requires_embeddings():
 
     with pytest.raises(ValueError):
         DeepSORT().update(np.array([det(0, 0)]))
+
+
+def test_deepsort_rust_matches_python():
+    traffic_rs = pytest.importorskip("traffic_rs")
+    if not hasattr(traffic_rs, "DeepSORT"):
+        pytest.skip("traffic_rs built without DeepSORT")
+    from traffic_cv.tracking import DeepSORT
+
+    rng = np.random.default_rng(0)
+    centers = rng.uniform([50, 50], [850, 450], size=(12, 2))
+    vel = rng.normal(0, 4, size=(12, 2))
+    emb = rng.normal(size=(12, 16))
+    py, rs = DeepSORT(n_init=2), traffic_rs.DeepSORT(n_init=2)
+    for _ in range(60):
+        centers += vel
+        alive = rng.random(12) > 0.15
+        rows = []
+        for i in np.flatnonzero(alive):
+            x, y = centers[i]
+            box = [x, y, x + 50, y + 35, rng.uniform(0.3, 1.0), i % 4]
+            rows.append(box + list(emb[i] + rng.normal(0, 0.05, 16)))
+        dets = np.array(rows).reshape(-1, 22)
+        a, b = py.update(dets), rs.update(dets)
+        assert a.shape == b.shape
+        np.testing.assert_allclose(a, b, atol=1e-6)

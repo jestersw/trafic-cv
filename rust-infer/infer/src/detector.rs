@@ -2,6 +2,7 @@ use anyhow::{anyhow, Context, Result};
 use opencv::core::{self as cv, Mat, Scalar, Size};
 use opencv::imgproc;
 use opencv::prelude::*;
+use ort::environment::Environment;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::TensorRef;
@@ -46,7 +47,7 @@ pub fn parse_names(s: &str) -> Vec<String> {
     out
 }
 
-fn execution_providers(ep: &str) -> Result<Vec<ort::ep::ExecutionProviderDispatch>> {
+pub fn execution_providers(ep: &str) -> Result<Vec<ort::ep::ExecutionProviderDispatch>> {
     #[allow(unused_mut)]
     let mut v = Vec::new();
     match ep {
@@ -72,9 +73,15 @@ fn execution_providers(ep: &str) -> Result<Vec<ort::ep::ExecutionProviderDispatc
 }
 
 impl Detector {
-    pub fn new(model: &str, ep: &str, threads: usize, conf: f32, iou: f64) -> Result<Self> {
-        let env = ort::init().build()?;
-        let mut builder = Session::builder(&env)?
+    pub fn new(
+        env: &Environment,
+        model: &str,
+        ep: &str,
+        threads: usize,
+        conf: f32,
+        iou: f64,
+    ) -> Result<Self> {
+        let mut builder = Session::builder(env)?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(ort::Error::<()>::from)?
             .with_execution_providers(execution_providers(ep)?)

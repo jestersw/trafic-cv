@@ -1,0 +1,13 @@
+{
+  "id": "jestersw/traffic-cv-reid",
+  "title": "traffic-cv reid",
+  "code_file": "train_reid.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": ["jestersw/traffic-cv-reid-crops"],
+  "competition_sources": [],
+  "kernel_sources": []
+}

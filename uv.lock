@@ -5443,6 +5443,8 @@ track = [
 train = [
     { name = "albumentations" },
     { name = "mlflow" },
+    { name = "torch" },
+    { name = "torchvision" },
     { name = "ultralytics" },
 ]
 
@@ -5469,6 +5471,8 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "scipy", specifier = ">=1.11" },
     { name = "supervision", marker = "extra == 'track'", specifier = ">=0.25" },
+    { name = "torch", marker = "extra == 'train'", specifier = ">=2.2" },
+    { name = "torchvision", marker = "extra == 'train'", specifier = ">=0.17" },
     { name = "tqdm", specifier = ">=4.66" },
     { name = "ultralytics", marker = "extra == 'train'", specifier = ">=8.3" },
 ]

@@ -1,0 +1,37 @@
+classes: [car, bus, van, others]
+
+crops:
+  data_root: data/processed/detrac
+  out: data/processed/reid
+  size: 128
+  pad: 0.05
+  min_side: 16
+  max_truncation: 0.5
+  max_per_track: 24
+
+model:
+  widths: [32, 64, 128, 256]
+  depths: [1, 2, 2, 2]
+  feat_dim: 512
+  emb_dim: 128
+
+train:
+  epochs: 80
+  p: 32
+  k: 4
+  lr: 0.002
+  weight_decay: 0.0005
+  warmup_epochs: 5
+  label_smoothing: 0.1
+  margin: 0.3
+  w_id: 1.0
+  w_tri: 1.0
+  w_cls: 0.5
+  workers: 4
+  amp: true
+  seed: 42
+  min_gap: 50
+
+mlflow:
+  tracking_uri: sqlite:///mlflow.db
+  experiment: traffic-cv-reid

@@ -111,3 +111,33 @@ stages:
     metrics:
       - reports/counting/metrics.json:
           cache: false
+
+  reid_crops:
+    cmd: python -m traffic_cv.reid.prepare --config configs/reid.yaml
+    deps:
+      - data/processed/detrac/boxes.csv
+      - data/processed/detrac/images
+      - src/traffic_cv/reid/prepare.py
+    params:
+      - configs/reid.yaml:
+          - crops
+    outs:
+      - data/processed/reid
+
+  train_reid:
+    cmd: >-
+      python -m traffic_cv.reid.train --config configs/reid.yaml
+      && python -m traffic_cv.reid.export --weights models/reid.pt
+    deps:
+      - data/processed/reid
+      - src/traffic_cv/reid
+    params:
+      - configs/reid.yaml:
+          - model
+          - train
+    outs:
+      - models/reid.pt
+      - models/reid.onnx
+    metrics:
+      - reports/reid/metrics.json:
+          cache: false

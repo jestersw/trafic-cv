@@ -1,0 +1,36 @@
+{
+  "device": "cuda",
+  "frames": 200,
+  "size": 640,
+  "methods": {
+    "cv2 CPU + H2D float32": {
+      "ms_p50": 6.599,
+      "ms_p95": 6.932,
+      "max_abs_diff_vs_cv2": 0.0
+    },
+    "torch ops on GPU": {
+      "ms_p50": 0.797,
+      "ms_p95": 0.896,
+      "max_abs_diff_vs_cv2": 0.00245
+    },
+    "custom CUDA kernel": {
+      "ms_p50": 0.55,
+      "ms_p95": 0.629,
+      "max_abs_diff_vs_cv2": 0.00245
+    },
+    "custom CUDA kernel FP16": {
+      "ms_p50": 0.549,
+      "ms_p95": 0.613,
+      "max_abs_diff_vs_cv2": 0.00269
+    },
+    "batch16 torch ops, uint8 already on GPU": {
+      "ms_p50": 3.777,
+      "ms_per_frame": 0.236
+    },
+    "batch16 CUDA kernel, uint8 already on GPU": {
+      "ms_p50": 0.492,
+      "ms_per_frame": 0.031
+    }
+  },
+  "gpu": "Tesla T4"
+}

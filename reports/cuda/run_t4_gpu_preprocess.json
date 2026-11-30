@@ -1,0 +1,35 @@
+{
+  "video": "/kaggle/input/datasets/jestersw/traffic-cv-train/clip/MVI_39031/img%05d.jpg",
+  "counts": {
+    "line1": {
+      "car": {
+        "in": 22,
+        "out": 15
+      },
+      "van": {
+        "in": 1,
+        "out": 1
+      }
+    }
+  },
+  "totals": {
+    "line1": {
+      "in": 23,
+      "out": 16
+    }
+  },
+  "perf": {
+    "frames": 1470,
+    "fps_end_to_end": 55.28,
+    "detector_ms_p50": 15.49,
+    "detector_ms_p95": 16.1,
+    "reid_ms_p50": null,
+    "tracker_ms_p50": 0.64,
+    "frame_ms_p50": 16.25,
+    "frame_ms_p95": 17.17,
+    "peak_rss_mb": 1535.63
+  },
+  "model": "/kaggle/input/datasets/jestersw/traffic-cv-models/finetune.pt",
+  "tracker": "bytetrack",
+  "reid": null
+}

@@ -1,0 +1,16 @@
+{
+  "id": "jestersw/traffic-cv-cuda",
+  "title": "traffic-cv cuda",
+  "code_file": "bench_cuda.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [
+    "jestersw/traffic-cv-train",
+    "jestersw/traffic-cv-models"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}

@@ -46,9 +46,9 @@ class KalmanBoxFilter:
 
     def update(self, box_xyxy: np.ndarray) -> None:
         z = xyxy_to_z(box_xyxy)
-        y = z - _H @ self.x
-        S = _H @ self.P @ _H.T + _R
-        K = self.P @ _H.T @ np.linalg.inv(S)
+        y = z - self.x[:4]
+        S = self.P[:4, :4] + _R
+        K = self.P[:, :4] @ np.linalg.inv(S)
         self.x = self.x + K @ y
         self.P = (np.eye(7) - K @ _H) @ self.P
 

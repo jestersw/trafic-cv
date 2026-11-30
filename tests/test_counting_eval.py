@@ -59,3 +59,22 @@ def test_errors():
     assert e["wape_direction"] == 0.05
     assert e["wape_class_direction"] == 0.1
     assert e["seq_within_5pct"] == 0.5
+
+
+def test_vectorized_crossings_match_line_counter():
+    from traffic_cv.events.evaluate import anchor_points, candidate_lines, crossings
+
+    rng = np.random.default_rng(0)
+    seq = MotSequence("rand", im_dir=None, length=60)
+    pos = rng.uniform([0, 0], [900, 500], size=(25, 2))
+    for f in range(1, 61):
+        pos += rng.normal(0, 25, size=pos.shape)
+        alive = rng.random(25) > 0.1
+        rows = [[i + 1, x, y, 40, 30, 1, i % 4, 1.0] for i, (x, y) in enumerate(pos) if alive[i]]
+        seq.gt[f] = np.array(rows, dtype=float)
+    seq.ignored = np.array([[700, 0, 960, 200]], dtype=float)
+    pts = anchor_points(seq)
+    lines = candidate_lines(960, 540) + [[100.0, 50.0, 800.0, 500.0]]
+    for ln in lines:
+        c = count_line(gt_frames(seq), ln, NAMES, seq.ignored)
+        assert crossings(pts, ln) == sum(v for d in c.values() for v in d.values())

@@ -56,7 +56,8 @@ class ByteTrack:
             pool[ti].update(high[di])
             next_tracked.append(pool[ti])
 
-        remain = [pool[i] for i in um_t1 if pool[i] in confirmed]
+        n_conf = len(confirmed)
+        remain = [pool[i] for i in um_t1 if i < n_conf]
         remain_boxes = np.array([t.kf.box for t in remain]).reshape(-1, 4)
         m2, um_t2, _ = associate(remain_boxes, low, self.low_match_iou)
         for ti, di in m2:
@@ -64,7 +65,7 @@ class ByteTrack:
             next_tracked.append(remain[ti])
 
         still_lost = [remain[i] for i in um_t2]
-        still_lost += [pool[i] for i in um_t1 if pool[i] not in confirmed]
+        still_lost += [pool[i] for i in um_t1 if i >= n_conf]
 
         left_high = high[um_d1]
         unc_boxes = np.array([t.kf.box for t in unconfirmed]).reshape(-1, 4)

@@ -24,6 +24,21 @@ def _label(img, text: str, org: tuple[int, int], color, scale: float = 0.5) -> N
     )
 
 
+def _blend(img: np.ndarray, rect, alpha: float, color, poly: np.ndarray | None = None) -> None:
+    x, y, w, h = rect
+    x0, y0 = max(x, 0), max(y, 0)
+    x1, y1 = min(x + w, img.shape[1]), min(y + h, img.shape[0])
+    if x1 <= x0 or y1 <= y0:
+        return
+    roi = img[y0:y1, x0:x1]
+    overlay = roi.copy()
+    if poly is None:
+        overlay[:] = color
+    else:
+        cv2.fillPoly(overlay, [poly - np.array([x0, y0], dtype=np.int32)], color)
+    cv2.addWeighted(overlay, alpha, roi, 1 - alpha, 0, roi)
+
+
 def draw(
     frame: np.ndarray,
     tracks: np.ndarray,
@@ -37,9 +52,7 @@ def draw(
     img = frame
     for z in zones:
         pts = np.array(z.polygon, dtype=np.int32)
-        overlay = img.copy()
-        cv2.fillPoly(overlay, [pts], (0, 0, 255))
-        cv2.addWeighted(overlay, 0.15, img, 0.85, 0, img)
+        _blend(img, cv2.boundingRect(pts), 0.15, (0, 0, 255), pts)
         cv2.polylines(img, [pts], True, (0, 0, 255), 2)
 
     for ln in lines:
@@ -71,9 +84,8 @@ def draw(
     if rows:
         pad, lh = 8, 20
         w = max(cv2.getTextSize(r, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)[0][0] for r in rows) + 2 * pad
-        overlay = img.copy()
-        cv2.rectangle(overlay, (0, 0), (w, pad + lh * len(rows)), (0, 0, 0), -1)
-        cv2.addWeighted(overlay, 0.55, img, 0.45, 0, img)
+        h = pad + lh * len(rows)
+        _blend(img, (0, 0, w + 1, h + 1), 0.55, (0, 0, 0))
         for i, r in enumerate(rows):
             cv2.putText(
                 img,

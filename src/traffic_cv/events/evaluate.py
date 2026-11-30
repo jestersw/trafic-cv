@@ -91,6 +91,33 @@ def dominant_flow(seq: MotSequence) -> str:
     return "horizontal" if d[1] >= d[0] else "vertical"
 
 
+def anchor_points(seq: MotSequence) -> np.ndarray:
+    rows = []
+    for frame, r in gt_frames(seq):
+        if len(r):
+            r = r[~_covered_by_ignored(r[:, :4], seq.ignored)]
+            rows.append(np.c_[r[:, 4], np.full(len(r), frame), (r[:, 0] + r[:, 2]) / 2, r[:, 3]])
+    if not rows:
+        return np.empty((0, 4))
+    pts = np.concatenate(rows)
+    return pts[np.lexsort((pts[:, 1], pts[:, 0]))]
+
+
+def crossings(points: np.ndarray, line: list[float], margin: float = 0.0) -> int:
+    if not len(points):
+        return 0
+    x1, y1, x2, y2 = line
+    dx, dy = x2 - x1, y2 - y1
+    length = max((dx * dx + dy * dy) ** 0.5, 1e-9)
+    px, py = points[:, 2] - x1, points[:, 3] - y1
+    d = (dx * py - dy * px) / length
+    t = (px * dx + py * dy) / max(dx * dx + dy * dy, 1e-9)
+    ok = (np.abs(d) > margin) & (t >= 0.0) & (t <= 1.0)
+    tid, side = points[ok, 0], np.sign(d[ok])
+    change = (tid[1:] == tid[:-1]) & (side[1:] != side[:-1])
+    return len(np.unique(tid[1:][change]))
+
+
 def suggest_line(
     seq: MotSequence,
     width: int,
@@ -99,11 +126,11 @@ def suggest_line(
     y_band: tuple[float, float] = (0.5, 0.85),
     x_band: tuple[float, float] = (0.3, 0.7),
 ) -> list[float]:
+    points = anchor_points(seq)
+
     def score(ln: list[float]) -> tuple[int, float]:
-        c = count_line(gt_frames(seq), ln, names, seq.ignored)
-        total = sum(v for d in c.values() for v in d.values())
         cx, cy = (ln[0] + ln[2]) / 2, (ln[1] + ln[3]) / 2
-        return total, -abs(cx / width - 0.5) - abs(cy / height - 0.65)
+        return crossings(points, ln), -abs(cx / width - 0.5) - abs(cy / height - 0.65)
 
     lines = candidate_lines(width, height, dominant_flow(seq), y_band, x_band)
     return max(lines, key=score)

@@ -18,6 +18,7 @@ from traffic_cv.data.detrac import (
     Sequence,
     frame_filename,
     parse_sequence,
+    read_header,
 )
 from traffic_cv.data.split import SeqInfo, split_sequences
 
@@ -207,8 +208,8 @@ def discover(cfg: dict) -> list[tuple[SeqInfo, Path, Path]]:
             if seq_img_dir is None:
                 print(f"[warn] no images for {xml.stem}, skipping")
                 continue
-            seq = parse_sequence(xml)
-            info = SeqInfo(xml.stem, src["official_split"], seq.weather, seq.num_frames)
+            weather, _ = read_header(xml)
+            info = SeqInfo(xml.stem, src["official_split"], weather)
             found.append((info, xml, seq_img_dir))
     return found
 

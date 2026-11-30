@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import queue
 import resource
 import sys
+import threading
 import time
 from collections import deque
 from collections.abc import Callable
@@ -54,6 +56,64 @@ def peak_rss_mb() -> float:
     return round(rss / 2**20 if sys.platform == "darwin" else rss / 1024, 2)
 
 
+class FrameReader:
+    def __init__(self, cap: cv2.VideoCapture, max_frames: int | None, depth: int = 8) -> None:
+        self.cap = cap
+        self.max_frames = max_frames
+        self.q: queue.Queue = queue.Queue(maxsize=depth)
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        n = 0
+        while not self.stop.is_set() and not (self.max_frames and n >= self.max_frames):
+            ok, frame = self.cap.read()
+            if not ok:
+                break
+            n += 1
+            while not self.stop.is_set():
+                try:
+                    self.q.put(frame, timeout=0.1)
+                    break
+                except queue.Full:
+                    continue
+        self.q.put(None)
+
+    def __iter__(self):
+        while (frame := self.q.get()) is not None:
+            yield frame
+
+    def close(self) -> None:
+        self.stop.set()
+        while self.thread.is_alive():
+            try:
+                self.q.get_nowait()
+            except queue.Empty:
+                self.thread.join(timeout=0.05)
+
+
+class AsyncWriter:
+    def __init__(self, path: Path, fps: float, size: tuple[int, int], depth: int = 8) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, size)
+        self.q: queue.Queue = queue.Queue(maxsize=depth)
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        while (frame := self.q.get()) is not None:
+            self.writer.write(frame)
+
+    def write(self, frame: np.ndarray) -> None:
+        self.q.put(frame)
+
+    def release(self) -> None:
+        self.q.put(None)
+        self.thread.join()
+        self.writer.release()
+
+
 def run_video(
     video: str | Path,
     detector: Callable[[np.ndarray], np.ndarray],
@@ -82,10 +142,7 @@ def run_video(
     if max_frames:
         total = min(total or max_frames, max_frames)
 
-    writer = None
-    if out_video:
-        Path(out_video).parent.mkdir(parents=True, exist_ok=True)
-        writer = cv2.VideoWriter(str(out_video), cv2.VideoWriter_fourcc(*"mp4v"), vfps, (w, h))
+    writer = AsyncWriter(Path(out_video), vfps, (w, h)) if out_video else None
     ev_writer = EventWriter(events_path) if events_path else None
     trk_file = None
     if tracks_path:
@@ -96,12 +153,10 @@ def run_video(
     recent: deque[float] = deque(maxlen=30)
     t_start = time.perf_counter()
     frame_idx = 0
+    reader = FrameReader(cap, max_frames)
     try:
         with tqdm(total=total, unit="f") as bar:
-            while True:
-                ok, frame = cap.read()
-                if not ok or (max_frames and frame_idx >= max_frames):
-                    break
+            for frame in reader:
                 frame_idx += 1
                 t0 = time.perf_counter()
                 dets = detector(frame)
@@ -151,6 +206,7 @@ def run_video(
     finally:
         stats.frames = frame_idx
         stats.seconds = time.perf_counter() - t_start
+        reader.close()
         cap.release()
         if writer:
             writer.release()

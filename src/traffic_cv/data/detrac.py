@@ -95,5 +95,17 @@ def parse_sequence(xml_path: str | Path) -> Sequence:
     return seq
 
 
+def read_header(xml_path: str | Path) -> tuple[str, str]:
+    weather = camera_state = "unknown"
+    for _, el in ET.iterparse(xml_path, events=("start",)):
+        if el.tag == "sequence_attribute":
+            weather = el.get("sence_weather") or el.get("scene_weather") or "unknown"
+            camera_state = el.get("camera_state", "unknown")
+            break
+        if el.tag == "frame":
+            break
+    return weather, camera_state
+
+
 def frame_filename(num: int) -> str:
     return f"img{num:05d}.jpg"

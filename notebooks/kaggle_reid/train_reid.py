@@ -51,6 +51,41 @@ try:
     )
     sh(sys.executable, "-m", "traffic_cv.reid.export", "--weights", "models/reid.pt")
 finally:
+    clip = next(Path("/kaggle/input").rglob("clip/MVI_39031"), None)
+    weights = next(Path("/kaggle/input").rglob("finetune.pt"), None)
+    sh(sys.executable, "-m", "pip", "install", "-q", "ninja", "pytest", check=False)
+    sh(sys.executable, "-m", "pytest", "-q", "tests/test_cuda_preprocess.py", check=False)
+    if clip:
+        sh(
+            sys.executable,
+            "-m",
+            "traffic_cv.cuda.bench",
+            "--frames-dir",
+            str(clip),
+            "--out",
+            str(OUT / "cuda"),
+            check=False,
+        )
+    if clip and weights:
+        for extra in ([], ["--gpu-preprocess"]):
+            name = "gpu_pre" if extra else "cpu_pre"
+            sh(
+                sys.executable,
+                "run.py",
+                "--video",
+                f"{clip}/img%05d.jpg",
+                "--model",
+                str(weights),
+                "--line",
+                "0,324,960,324",
+                "--device",
+                "0",
+                "--no-video",
+                "--out-dir",
+                str(OUT / f"run_{name}"),
+                *extra,
+                check=False,
+            )
     for f in (Path("models/reid.pt"), Path("models/reid.onnx"), Path("reports/reid/metrics.json")):
         if f.exists():
             shutil.copy2(f, OUT / f.name)

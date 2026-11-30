@@ -7,7 +7,11 @@
   "is_private": true,
   "enable_gpu": true,
   "enable_internet": true,
-  "dataset_sources": ["jestersw/traffic-cv-reid-crops"],
+  "dataset_sources": [
+    "jestersw/traffic-cv-reid-crops",
+    "jestersw/traffic-cv-train",
+    "jestersw/traffic-cv-models"
+  ],
   "competition_sources": [],
   "kernel_sources": []
 }

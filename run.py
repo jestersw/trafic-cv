@@ -51,6 +51,11 @@ def main(argv: list[str] | None = None) -> dict:
         "--classes", default=None, help="comma-separated class names to keep, e.g. car,bus,truck"
     )
     ap.add_argument("--half", action="store_true", help="FP16 inference (GPU)")
+    ap.add_argument(
+        "--gpu-preprocess",
+        action="store_true",
+        help="letterbox on the GPU (custom CUDA kernel on NVIDIA, torch ops elsewhere)",
+    )
     ap.add_argument("--out-dir", default=None)
     ap.add_argument("--no-video", action="store_true", help="skip writing the annotated video")
     ap.add_argument("--show", action="store_true")
@@ -70,6 +75,7 @@ def main(argv: list[str] | None = None) -> dict:
         device=args.device,
         half=args.half,
         classes=args.classes.split(",") if args.classes else None,
+        gpu_preprocess=args.gpu_preprocess,
     )
     names = det.names
     embedder = None

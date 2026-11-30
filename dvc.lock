@@ -211,7 +211,7 @@ stages:
       size: 316
   eval_tracking:
     cmd: python -m traffic_cv.tracking.evaluate --weights models/finetune.pt 
-      --trackers bytetrack sort
+      --trackers bytetrack sort deepsort --reid models/reid.onnx
     deps:
     - path: data/processed/detrac
       hash: md5
@@ -227,23 +227,28 @@ stages:
       hash: md5
       md5: ac7742f52a8738b89fb35783fc5377eb
       size: 19155610
+    - path: models/reid.onnx
+      hash: md5
+      md5: 85fbfd0dc173d2e039a54b930a44f4ad
+      size: 7168328
     - path: src/traffic_cv/tracking
       hash: md5
-      md5: eff0955094279cf174264e2699eefebc.dir
-      size: 18771
-      nfiles: 6
+      md5: e9033402d36ce9f9e8b303ec1186e5a6.dir
+      size: 36290
+      nfiles: 8
     outs:
     - path: reports/tracking/compare.md
       hash: md5
-      md5: 5c2db10c67dc1f9ba329c542695f0efa
-      size: 302
+      md5: 70e4850c52da342eaa547f3e0c5e7778
+      size: 383
     - path: reports/tracking/metrics.json
       hash: md5
-      md5: de6d4f36caa7db845b3dc9ea3f6fc032
-      size: 30273
+      md5: ec5d4e6217a7e69ae2f651999f759e27
+      size: 45376
   eval_counting:
     cmd: python -m traffic_cv.events.evaluate --config configs/counting.yaml 
-      --weights models/finetune.pt
+      --weights models/finetune.pt --trackers bytetrack sort deepsort --reid 
+      models/reid.onnx
     deps:
     - path: configs/counting.yaml
       hash: md5
@@ -263,25 +268,29 @@ stages:
       hash: md5
       md5: ac7742f52a8738b89fb35783fc5377eb
       size: 19155610
+    - path: models/reid.onnx
+      hash: md5
+      md5: 85fbfd0dc173d2e039a54b930a44f4ad
+      size: 7168328
     - path: src/traffic_cv/events
       hash: md5
-      md5: 9361b47fb6ad2e2fadf00f89a48ab509.dir
-      size: 17053
+      md5: 4c59eb442aba3547cb549a657e322ed7.dir
+      size: 18448
       nfiles: 5
     - path: src/traffic_cv/tracking
       hash: md5
-      md5: eff0955094279cf174264e2699eefebc.dir
-      size: 18771
-      nfiles: 6
+      md5: e9033402d36ce9f9e8b303ec1186e5a6.dir
+      size: 36290
+      nfiles: 8
     outs:
     - path: reports/counting/compare.md
       hash: md5
-      md5: 9bcce4c3ca8c02c084b2ee22c120afd1
-      size: 2019
+      md5: d9665b4a499ba3d4898493e7215d7290
+      size: 2117
     - path: reports/counting/metrics.json
       hash: md5
-      md5: adf189ab2632b5f399d73e9dac996458
-      size: 63876
+      md5: bbe5de035db7057ee650d310baad97b0
+      size: 95811
   export_onnx:
     cmd: python -m traffic_cv.export.export --weights models/finetune.pt 
       --formats onnx onnx-int8
@@ -358,3 +367,93 @@ stages:
       hash: md5
       md5: 54d4fccff40a5ef3c50576e21e0361a2
       size: 1771
+  reid_crops:
+    cmd: python -m traffic_cv.reid.prepare --config configs/reid.yaml
+    deps:
+    - path: data/processed/detrac/boxes.csv
+      hash: md5
+      md5: 7e4ba06c7c75165aed1f87156bda0003
+      size: 10841275
+    - path: data/processed/detrac/images
+      hash: md5
+      md5: a49006282300f72c369bc20f2ff98572.dir
+      size: 2362484740
+      nfiles: 21098
+    - path: src/traffic_cv/reid/prepare.py
+      hash: md5
+      md5: d666b7f9026ca143700bd09d8a88565d
+      size: 5163
+    params:
+      configs/reid.yaml:
+        crops:
+          data_root: data/processed/detrac
+          out: data/processed/reid
+          size: 128
+          pad: 0.05
+          min_side: 16
+          max_truncation: 0.5
+          max_per_track: 24
+    outs:
+    - path: data/processed/reid
+      hash: md5
+      md5: efd32000ae7aca20e439ea23de243f39.dir
+      size: 561187594
+      nfiles: 115910
+  train_reid:
+    cmd: python -m traffic_cv.reid.train --config configs/reid.yaml && python -m
+      traffic_cv.reid.export --weights models/reid.pt
+    deps:
+    - path: data/processed/reid
+      hash: md5
+      md5: efd32000ae7aca20e439ea23de243f39.dir
+      size: 561187594
+      nfiles: 115910
+    - path: src/traffic_cv/reid
+      hash: md5
+      md5: 2196d3a93a0ba9cebd0ded85e5d1b63a.dir
+      size: 32552
+      nfiles: 8
+    params:
+      configs/reid.yaml:
+        model:
+          widths:
+          - 32
+          - 64
+          - 128
+          - 256
+          depths:
+          - 1
+          - 2
+          - 2
+          - 2
+          feat_dim: 512
+          emb_dim: 128
+        train:
+          epochs: 40
+          p: 32
+          k: 4
+          lr: 0.002
+          weight_decay: 0.0005
+          warmup_epochs: 5
+          label_smoothing: 0.1
+          margin: 0.3
+          w_id: 1.0
+          w_tri: 1.0
+          w_cls: 0.5
+          workers: 4
+          amp: true
+          seed: 42
+          min_gap: 50
+    outs:
+    - path: models/reid.onnx
+      hash: md5
+      md5: 85fbfd0dc173d2e039a54b930a44f4ad
+      size: 7168328
+    - path: models/reid.pt
+      hash: md5
+      md5: fd0b0fb3b7a0182376958b7ef242e563
+      size: 9680231
+    - path: reports/reid/metrics.json
+      hash: md5
+      md5: 0cf1e1463324d1db003b9d58a6bdb486
+      size: 13937

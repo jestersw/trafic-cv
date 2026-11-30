@@ -11,6 +11,7 @@ from traffic_cv.tracking.evaluate import (
     _covered_by_ignored,
     compare_table,
     detect_sequence,
+    embed_sequence,
     evaluate,
     load_mot_sequence,
 )
@@ -98,3 +99,17 @@ def test_match_distances_threshold():
     assert d[0, 0] == 0.0
     assert np.isnan(d[0, 1]) and np.isnan(d[0, 2])
     assert match_distances(np.empty((0, 4)), hyp).shape == (0, 3)
+
+
+def test_embedding_cache_roundtrip_long_sequence(tmp_path):
+    n = 2600
+    rng = np.random.default_rng(0)
+    dets = [rng.random((int(rng.integers(0, 4)), 6)).astype(np.float32) for _ in range(n)]
+    embs = [rng.random((len(d), 8)).astype(np.float32) for d in dets]
+    np.save(tmp_path / "s.npy", np.concatenate(embs).astype(np.float16))
+    seq = MotSequence("s", im_dir=None, length=n)
+    out = embed_sequence(None, seq, dets, tmp_path)
+    assert len(out) == n
+    for e, ref in zip(out, embs, strict=True):
+        assert e.shape == ref.shape
+        np.testing.assert_allclose(e, ref, atol=1e-3)

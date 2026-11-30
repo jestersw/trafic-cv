@@ -16,7 +16,7 @@ model:
   emb_dim: 128
 
 train:
-  epochs: 80
+  epochs: 40
   p: 32
   k: 4
   lr: 0.002

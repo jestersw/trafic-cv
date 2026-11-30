@@ -83,9 +83,12 @@ stages:
           cache: false
 
   eval_tracking:
-    cmd: python -m traffic_cv.tracking.evaluate --weights models/finetune.pt --trackers bytetrack sort
+    cmd: >-
+      python -m traffic_cv.tracking.evaluate --weights models/finetune.pt
+      --trackers bytetrack sort deepsort --reid models/reid.onnx
     deps:
       - models/finetune.pt
+      - models/reid.onnx
       - data/processed/detrac
       - data/raw/UA-DETRAC/DETRAC-Images
       - src/traffic_cv/tracking
@@ -97,9 +100,12 @@ stages:
           cache: false
 
   eval_counting:
-    cmd: python -m traffic_cv.events.evaluate --config configs/counting.yaml --weights models/finetune.pt
+    cmd: >-
+      python -m traffic_cv.events.evaluate --config configs/counting.yaml --weights models/finetune.pt
+      --trackers bytetrack sort deepsort --reid models/reid.onnx
     deps:
       - models/finetune.pt
+      - models/reid.onnx
       - data/processed/detrac
       - data/raw/UA-DETRAC/DETRAC-Images
       - src/traffic_cv/events

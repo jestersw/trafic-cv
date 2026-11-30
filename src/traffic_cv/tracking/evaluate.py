@@ -148,7 +148,9 @@ def embed_sequence(
     cache_file = cache / f"{seq.name}.npy" if cache else None
     if cache_file and cache_file.exists():
         flat = np.load(cache_file).astype(np.float32)
-        return [e[:, 6:] for e in split_frames(flat, seq.length)]
+        if len(flat) != sum(len(d) for d in dets):
+            raise ValueError(f"stale embedding cache {cache_file}, delete it")
+        return np.split(flat, np.cumsum([len(d) for d in dets])[:-1])
     if embedder is None:
         raise FileNotFoundError(f"no cached embeddings for {seq.name} in {cache}")
 
@@ -174,8 +176,7 @@ def embed_sequence(
     embs = [e if e.shape[1] == dim else np.zeros((len(e), dim), np.float32) for e in embs]
     if cache_file:
         cache_file.parent.mkdir(parents=True, exist_ok=True)
-        flat = flatten_frames([np.c_[d, e] for d, e in zip(dets, embs, strict=True)])
-        np.save(cache_file, flat.astype(np.float16))
+        np.save(cache_file, np.concatenate(embs).astype(np.float16))
     return embs
 
 

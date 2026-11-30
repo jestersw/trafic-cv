@@ -25,4 +25,5 @@ __pycache__/
 /mlartifacts/
 /reports/tracking/bytetrack/
 /reports/tracking/sort/
+/reports/tracking/deepsort/
 /trt_cache/

@@ -141,3 +141,53 @@ stages:
     metrics:
       - reports/reid/metrics.json:
           cache: false
+
+  export_onnx:
+    cmd: python -m traffic_cv.export.export --weights models/finetune.pt --formats onnx onnx-int8
+    deps:
+      - models/finetune.pt
+      - data/processed/detrac/images/train
+      - src/traffic_cv/export/export.py
+    outs:
+      - models/finetune.onnx
+      - models/finetune_int8.onnx
+
+  tune_tracking:
+    cmd: >-
+      python -m traffic_cv.tracking.tune --weights models/finetune.pt
+      --mot-root data/processed/detrac/mot/val --dets-cache outputs/dets/finetune/val
+    deps:
+      - models/finetune.pt
+      - data/processed/detrac/mot/val
+      - data/raw/UA-DETRAC/DETRAC-Images
+      - src/traffic_cv/tracking
+      - src/traffic_cv/events
+    metrics:
+      - reports/tracking/tuning_val.json:
+          cache: false
+
+  rust_parity:
+    cmd: >-
+      cargo build --release --manifest-path rust-infer/Cargo.toml
+      && rust-infer/target/release/traffic-infer
+      --video data/raw/UA-DETRAC/DETRAC-Images/MVI_39031/img%05d.jpg
+      --model models/finetune.onnx --line 0,324,960,324 --dump-dets
+      --out-dir outputs/rust/MVI_39031
+      && python run.py --video data/raw/UA-DETRAC/DETRAC-Images/MVI_39031/img%05d.jpg
+      --model models/finetune.onnx --line 0,324,960,324 --device cpu
+      --out-dir outputs/python_onnx/MVI_39031
+      && python -m traffic_cv.export.compare_rust
+    deps:
+      - models/finetune.onnx
+      - data/raw/UA-DETRAC/DETRAC-Images/MVI_39031
+      - rust-infer/core/src
+      - rust-infer/infer/src
+      - rust-infer/Cargo.lock
+      - src/traffic_cv/export/compare_rust.py
+      - src/traffic_cv/pipeline.py
+    outs:
+      - reports/rust/compare.md:
+          cache: false
+    metrics:
+      - reports/rust/parity.json:
+          cache: false

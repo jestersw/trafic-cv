@@ -4,6 +4,8 @@ mod draw;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
+use std::sync::mpsc;
+use std::thread;
 use std::time::Instant;
 
 use anyhow::{anyhow, Context, Result};
@@ -16,6 +18,8 @@ use traffic_core::counter::LineCounter;
 use traffic_core::tracker;
 
 use crate::detector::Detector;
+
+const QUEUE_DEPTH: usize = 8;
 
 #[derive(Parser, Debug)]
 #[command(about = "Vehicle detection, tracking and line counting (ONNX Runtime + OpenCV)")]
@@ -120,18 +124,22 @@ fn main() -> Result<()> {
     let h = cap.get(videoio::CAP_PROP_FRAME_HEIGHT)? as i32;
 
     fs::create_dir_all(&args.out_dir)?;
-    let mut writer = if args.no_video {
+    let writer = if args.no_video {
         None
     } else {
         let fourcc = videoio::VideoWriter::fourcc('m', 'p', '4', 'v')?;
         let path = args.out_dir.join("video.mp4");
-        Some(videoio::VideoWriter::new(
-            path.to_str().unwrap(),
-            fourcc,
-            vfps,
-            Size::new(w, h),
-            true,
-        )?)
+        let mut wr =
+            videoio::VideoWriter::new(path.to_str().unwrap(), fourcc, vfps, Size::new(w, h), true)?;
+        let (wtx, wrx) = mpsc::sync_channel::<Mat>(QUEUE_DEPTH);
+        let handle = thread::spawn(move || -> Result<()> {
+            for f in wrx {
+                wr.write(&f)?;
+            }
+            wr.release()?;
+            Ok(())
+        });
+        Some((wtx, handle))
     };
     let mut events_f = BufWriter::new(File::create(args.out_dir.join("events.csv"))?);
     writeln!(
@@ -151,29 +159,36 @@ fn main() -> Result<()> {
     let (mut pre, mut inf, mut post, mut trk_ms, mut total_ms) =
         (vec![], vec![], vec![], vec![], vec![]);
     let mut recent: std::collections::VecDeque<f64> = Default::default();
-    let mut frame = Mat::default();
+    let (ftx, frx) = mpsc::sync_channel::<Mat>(QUEUE_DEPTH);
+    let max_frames = args.max_frames;
+    let reader = thread::spawn(move || -> Result<()> {
+        let mut n: u64 = 0;
+        while !max_frames.is_some_and(|m| n >= m) {
+            let mut f = Mat::default();
+            if !cap.read(&mut f)? || f.empty() {
+                break;
+            }
+            n += 1;
+            if ftx.send(f).is_err() {
+                break;
+            }
+        }
+        Ok(())
+    });
     let mut idx: u64 = 0;
     let t_loop = Instant::now();
-    loop {
-        if args.max_frames.is_some_and(|m| idx >= m) {
-            break;
-        }
-        if !cap.read(&mut frame)? || frame.empty() {
-            break;
-        }
+    for mut frame in frx {
         idx += 1;
         let t0 = Instant::now();
         let lb = det.preprocess(&frame)?;
         let t1 = Instant::now();
-        let (shape, out) = det.infer()?;
-        let t2 = Instant::now();
-        let dets = det.postprocess(&shape, &out, &lb, w, h);
+        let (dets, inf_ms, post_ms) = det.detect(&lb, w, h)?;
         let t3 = Instant::now();
         let tracks = trk.update(&dets);
         let t4 = Instant::now();
         pre.push((t1 - t0).as_secs_f64() * 1e3);
-        inf.push((t2 - t1).as_secs_f64() * 1e3);
-        post.push((t3 - t2).as_secs_f64() * 1e3);
+        inf.push(inf_ms);
+        post.push(post_ms);
         trk_ms.push((t4 - t3).as_secs_f64() * 1e3);
 
         for c in counters.iter_mut() {
@@ -214,7 +229,7 @@ fn main() -> Result<()> {
         if recent.len() > 30 {
             recent.pop_front();
         }
-        if let Some(wr) = writer.as_mut() {
+        if let Some((wtx, _)) = writer.as_ref() {
             let fps = recent.len() as f64 / recent.iter().sum::<f64>();
             draw::draw(
                 &mut frame,
@@ -224,14 +239,23 @@ fn main() -> Result<()> {
                 fps,
                 idx as f64 / vfps,
             )?;
-            wr.write(&frame)?;
+            total_ms.push(t0.elapsed().as_secs_f64() * 1e3);
+            wtx.send(frame)
+                .map_err(|_| anyhow!("video writer stopped"))?;
+        } else {
+            total_ms.push(t0.elapsed().as_secs_f64() * 1e3);
         }
-        total_ms.push(t0.elapsed().as_secs_f64() * 1e3);
+    }
+    reader
+        .join()
+        .map_err(|_| anyhow!("reader thread panicked"))??;
+    if let Some((wtx, handle)) = writer {
+        drop(wtx);
+        handle
+            .join()
+            .map_err(|_| anyhow!("writer thread panicked"))??;
     }
     let seconds = t_loop.elapsed().as_secs_f64();
-    if let Some(mut wr) = writer {
-        wr.release()?;
-    }
     events_f.flush()?;
     tracks_f.flush()?;
 

@@ -1,5 +1,5 @@
 use crate::geometry::iou_matrix;
-use crate::hungarian::linear_sum_assignment;
+use crate::hungarian::linear_sum_assignment_flat;
 use crate::kalman::KalmanBoxFilter;
 use crate::{Det, TrackRow};
 
@@ -86,17 +86,19 @@ pub fn associate(tracks: &[[f64; 4]], dets: &[[f64; 4]], thr: f64) -> Matches {
         return (Vec::new(), (0..nt).collect(), (0..nd).collect());
     }
     let iou = iou_matrix(tracks, dets);
-    let cost: Vec<Vec<f64>> = iou.iter().map(|r| r.iter().map(|v| -v).collect()).collect();
-    let matches: Vec<(usize, usize)> = linear_sum_assignment(&cost)
+    let cost: Vec<f64> = iou.iter().flatten().map(|v| -v).collect();
+    let matches: Vec<(usize, usize)> = linear_sum_assignment_flat(&cost, nt, nd)
         .into_iter()
         .filter(|&(r, c)| iou[r][c] >= thr)
         .collect();
-    let um_t = (0..nt)
-        .filter(|i| !matches.iter().any(|m| m.0 == *i))
-        .collect();
-    let um_d = (0..nd)
-        .filter(|j| !matches.iter().any(|m| m.1 == *j))
-        .collect();
+    let mut t_used = vec![false; nt];
+    let mut d_used = vec![false; nd];
+    for &(r, c) in &matches {
+        t_used[r] = true;
+        d_used[c] = true;
+    }
+    let um_t = (0..nt).filter(|&i| !t_used[i]).collect();
+    let um_d = (0..nd).filter(|&j| !d_used[j]).collect();
     (matches, um_t, um_d)
 }
 

@@ -9,14 +9,15 @@ name = "traffic-infer"
 path = "src/main.rs"
 
 [features]
-default = []
+default = ["download-ort"]
+download-ort = ["ort/download-binaries", "ort/tls-native", "ort/copy-dylibs"]
 cuda = ["ort/cuda"]
 tensorrt = ["ort/tensorrt"]
 coreml = ["ort/coreml"]
 
 [dependencies]
 traffic-core = { path = "../core" }
-ort = { version = "=2.0.0-rc.15", features = ["download-binaries"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "tracing", "api-27"] }
 opencv = { version = "0.101", default-features = false, features = ["imgproc", "videoio", "imgcodecs"] }
 clap = { version = "4.6", features = ["derive"] }
 anyhow = "1.0"

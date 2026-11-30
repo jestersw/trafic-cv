@@ -24,16 +24,6 @@ fn mul7(a: &M7, b: &M7) -> M7 {
     r
 }
 
-fn transpose7(a: &M7) -> M7 {
-    let mut r = [[0.0; 7]; 7];
-    for i in 0..7 {
-        for j in 0..7 {
-            r[j][i] = a[i][j];
-        }
-    }
-    r
-}
-
 fn inv4(m: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
     let mut a = [[0.0; 8]; 4];
     for i in 0..4 {
@@ -67,21 +57,7 @@ fn inv4(m: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
     out
 }
 
-fn f_matrix() -> M7 {
-    let mut f = eye7();
-    f[0][4] = 1.0;
-    f[1][5] = 1.0;
-    f[2][6] = 1.0;
-    f
-}
-
-fn q_matrix() -> M7 {
-    let mut q = eye7();
-    q[4][4] = 0.01;
-    q[5][5] = 0.01;
-    q[6][6] = 0.0001;
-    q
-}
+const Q_DIAG: [f64; 7] = [1.0, 1.0, 1.0, 1.0, 0.01, 0.01, 0.0001];
 
 const R_DIAG: [f64; 4] = [1.0, 1.0, 10.0, 10.0];
 
@@ -124,20 +100,23 @@ impl KalmanBoxFilter {
         if self.x[2] + self.x[6] <= 0.0 {
             self.x[6] = 0.0;
         }
-        let f = f_matrix();
-        let mut nx = [0.0; 7];
-        for i in 0..7 {
-            nx[i] = (0..7).map(|j| f[i][j] * self.x[j]).sum();
+        for i in 0..3 {
+            self.x[i] += self.x[i + 4];
         }
-        self.x = nx;
-        let mut p = mul7(&mul7(&f, &self.p), &transpose7(&f));
-        let q = q_matrix();
-        for i in 0..7 {
+        let p = &mut self.p;
+        for i in 0..3 {
             for j in 0..7 {
-                p[i][j] += q[i][j];
+                p[i][j] += p[i + 4][j];
             }
         }
-        self.p = p;
+        for row in p.iter_mut() {
+            for j in 0..3 {
+                row[j] += row[j + 4];
+            }
+        }
+        for i in 0..7 {
+            p[i][i] += Q_DIAG[i];
+        }
         x_to_xyxy(&self.x)
     }
 

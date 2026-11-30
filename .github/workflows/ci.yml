@@ -1,0 +1,57 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.11"
+      - name: Install (CPU torch)
+        run: |
+          uv venv
+          uv pip install --torch-backend cpu -e ".[train,track,export,eda]" pytest ruff
+      - run: uv run --no-sync ruff check src tests run.py notebooks
+      - run: uv run --no-sync ruff format --check src tests run.py notebooks
+      - run: uv run --no-sync pytest -q
+
+  rust:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: rust-infer
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang libclang-dev libopencv-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-infer
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test -p traffic-core
+      - run: cargo build --release -p traffic-infer
+
+  nix:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - run: nix flake check -L
+      - run: nix develop -c bash -c "cargo --version && uv --version && python --version"
+
+  dvc:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uvx --from "dvc[s3]" dvc dag
+      - run: uvx --from "dvc[s3]" dvc status --quiet || true

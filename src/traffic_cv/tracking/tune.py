@@ -87,13 +87,20 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--mot-root", default="data/processed/detrac/mot/val")
     ap.add_argument("--dets-cache", default="outputs/dets/finetune/val")
+    ap.add_argument("--weights", default=None, help="detect frames missing from the cache")
     ap.add_argument("--trackers", nargs="+", default=["bytetrack", "sort"])
     ap.add_argument("--out", default="reports/tracking/tuning_val.json")
     ap.add_argument("--workers", type=int, default=os.cpu_count())
     args = ap.parse_args(argv)
 
     seqs = [load_mot_sequence(d) for d in sorted(Path(args.mot_root).iterdir())]
-    dets = {s.name: detect_sequence(None, s, Path(args.dets_cache)) for s in seqs}
+    cache = Path(args.dets_cache)
+    detector = None
+    if args.weights and not all((cache / f"{s.name}.npy").exists() for s in seqs):
+        from traffic_cv.detection.detector import Detector
+
+        detector = Detector(args.weights)
+    dets = {s.name: detect_sequence(detector, s, cache) for s in seqs}
     lines = {s.name: suggest_line(s, 960, 540, NAMES) for s in seqs}
     gt_counts = {s.name: count_line(gt_frames(s), lines[s.name], NAMES, s.ignored) for s in seqs}
 

@@ -1,17 +1,22 @@
 pub fn linear_sum_assignment(cost: &[Vec<f64>]) -> Vec<(usize, usize)> {
     let n = cost.len();
-    if n == 0 {
-        return Vec::new();
-    }
-    let m = cost[0].len();
-    if m == 0 {
+    let m = cost.first().map_or(0, |r| r.len());
+    let flat: Vec<f64> = cost.iter().flatten().copied().collect();
+    linear_sum_assignment_flat(&flat, n, m)
+}
+
+pub fn linear_sum_assignment_flat(cost: &[f64], n: usize, m: usize) -> Vec<(usize, usize)> {
+    if n == 0 || m == 0 {
         return Vec::new();
     }
     if n > m {
-        let t: Vec<Vec<f64>> = (0..m)
-            .map(|j| (0..n).map(|i| cost[i][j]).collect())
-            .collect();
-        let mut r: Vec<(usize, usize)> = linear_sum_assignment(&t)
+        let mut t = vec![0.0; n * m];
+        for i in 0..n {
+            for j in 0..m {
+                t[j * n + i] = cost[i * m + j];
+            }
+        }
+        let mut r: Vec<(usize, usize)> = linear_sum_assignment_flat(&t, m, n)
             .into_iter()
             .map(|(a, b)| (b, a))
             .collect();
@@ -23,11 +28,13 @@ pub fn linear_sum_assignment(cost: &[Vec<f64>]) -> Vec<(usize, usize)> {
     let mut v = vec![0.0; m + 1];
     let mut p = vec![0usize; m + 1];
     let mut way = vec![0usize; m + 1];
+    let mut minv = vec![inf; m + 1];
+    let mut used = vec![false; m + 1];
     for i in 1..=n {
         p[0] = i;
         let mut j0 = 0usize;
-        let mut minv = vec![inf; m + 1];
-        let mut used = vec![false; m + 1];
+        minv.fill(inf);
+        used.fill(false);
         loop {
             used[j0] = true;
             let i0 = p[j0];
@@ -35,7 +42,7 @@ pub fn linear_sum_assignment(cost: &[Vec<f64>]) -> Vec<(usize, usize)> {
             let mut j1 = 0usize;
             for j in 1..=m {
                 if !used[j] {
-                    let cur = cost[i0 - 1][j - 1] - u[i0] - v[j];
+                    let cur = cost[(i0 - 1) * m + j - 1] - u[i0] - v[j];
                     if cur < minv[j] {
                         minv[j] = cur;
                         way[j] = j0;

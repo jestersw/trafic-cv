@@ -282,3 +282,29 @@ stages:
       hash: md5
       md5: adf189ab2632b5f399d73e9dac996458
       size: 63876
+  export_onnx:
+    cmd: python -m traffic_cv.export.export --weights models/finetune.pt 
+      --formats onnx onnx-int8
+    deps:
+    - path: data/processed/detrac/images/train
+      hash: md5
+      md5: 02cd48f2b63ea7479e4e261e1976a95e.dir
+      size: 1562283519
+      nfiles: 14153
+    - path: models/finetune.pt
+      hash: md5
+      md5: ac7742f52a8738b89fb35783fc5377eb
+      size: 19155610
+    - path: src/traffic_cv/export/export.py
+      hash: md5
+      md5: 3422bbb21ef88aa0be9afc70c8e909a2
+      size: 5008
+    outs:
+    - path: models/finetune.onnx
+      hash: md5
+      md5: 68ec15e0dd73c12d4e7ce27ba4d5707b
+      size: 37932971
+    - path: models/finetune_int8.onnx
+      hash: md5
+      md5: 3ab2a305c75f92cb4a342e34923fb7ab
+      size: 12532760

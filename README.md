@@ -1,6 +1,6 @@
 # traffic-cv
 
-Детекция, трекинг и подсчёт транспорта на видео с дорожных камер: YOLO11s, дообученный на UA-DETRAC, собственные ByteTrack и SORT, счётчик пересечений линии по классам и направлениям, экспорт в ONNX / TensorRT FP16 / INT8 и перенос инференса на Rust.
+Детекция, трекинг и подсчёт транспорта на видео с дорожных камер: YOLO11s, дообученный на UA-DETRAC, собственные ByteTrack, SORT и DeepSORT с ReID-сетью своей архитектуры на PyTorch, счётчик пересечений линии по классам и направлениям, экспорт в ONNX / TensorRT FP16 / INT8, своё CUDA-ядро препроцессинга, перенос инференса на Rust и воспроизводимое окружение на Nix.
 
 ![demo](assets/demo.gif)
 
@@ -15,7 +15,7 @@
 | Подсчёт, 40 test-видео | ошибка суммарного счёта, ByteTrack | **2.2%** |
 | Подсчёт, демо-ролик MVI_39031 | авто vs эталон | 39 vs 40, **2.5%** |
 | Скорость, T4 | TensorRT INT8 / FP16 / PyTorch, кадров/с | **209** / 195 / 95 при ΔmAP −2.0% / −0.4% |
-| Скорость, Apple M5 CPU | Rust vs Python, весь пайплайн | **82** vs 22 кадров/с |
+| Скорость, Apple M5 CPU | Rust vs Python, весь пайплайн | **119** vs 26 кадров/с |
 
 Все цифры пересчитываются командами из раздела «Как запустить», отчёты лежат в `reports/`.
 
@@ -51,7 +51,8 @@
 
 ```
 видео ─► Detector (YOLO11s: .pt / .onnx / .engine) ─► dets (x1,y1,x2,y2,score,cls)
-      ─► Tracker (ByteTrack | SORT, свой код: Kalman + венгерский алгоритм)
+      ─► [ReID: своя CNN на PyTorch, эмбеддинг 128-d + тип ТС] (только для DeepSORT)
+      ─► Tracker (ByteTrack | SORT | DeepSORT, свой код: Kalman + венгерский алгоритм)
       ─► tracks (x1,y1,x2,y2,id,score,cls)
       ─► LineCounter (по классам и направлениям) + DwellZone (остановка дольше N секунд)
       ─► events.csv / .jsonl, tracks.txt, summary.json, видео с разметкой
@@ -61,12 +62,16 @@
 | --- | --- |
 | конвертация DETRAC → YOLO и MOT, разбиение, EDA | `src/traffic_cv/data/` |
 | обучение, аугментации, оценка детекции | `src/traffic_cv/detection/` |
-| Kalman, ByteTrack, SORT, оценка MOTA/IDF1 | `src/traffic_cv/tracking/` |
+| Kalman, ByteTrack, SORT, DeepSORT, оценка MOTA/IDF1, подбор параметров | `src/traffic_cv/tracking/` |
+| ReID: кропы из треков DETRAC, архитектура, обучение, метрики, ONNX | `src/traffic_cv/reid/` |
+| CUDA-ядро letterbox + нормализация, бенчмарк | `src/traffic_cv/cuda/` |
 | счётчик линии, зона, запись событий, оценка подсчёта | `src/traffic_cv/events/` |
 | экспорт ONNX / INT8 / TensorRT, бенчмарк, сверка с Rust | `src/traffic_cv/export/` |
 | CLI | `run.py` |
-| Rust: ядро (трекеры, счётчик), бинарник (ort + opencv), модуль PyO3 | `rust-infer/{core,infer,py}` |
+| Rust: ядро (ByteTrack, SORT, DeepSORT, счётчик), бинарник (ort + opencv + ReID), модуль PyO3 | `rust-infer/{core,infer,py}` |
 | пайплайн DVC | `dvc.yaml`, параметры в `configs/` |
+| окружение и сборка Rust-бинарника | `flake.nix` |
+| CI: ruff, pytest, clippy, cargo test, nix flake check, dvc dag | `.github/workflows/ci.yml` |
 
 ## Решения и почему
 
@@ -77,6 +82,11 @@
 - **Эталон для подсчёта — разметка DETRAC.** Треки в ней размечены людьми покадрово, поэтому прогон их через ту же линию и есть «ручной подсчёт», только на 40 видео, а не на одном.
 - **Линия на каждое видео выбирается правилом:** поперёк основного потока, в нижней половине кадра, где машины крупные. Правило выбрано на val, координаты лежат в `configs/counting.yaml` и правятся руками.
 - **Гистерезис у линии есть, но выключен.** На val он давал выигрыш в пределах шума, а на test треки рвутся чаще, и зазор приводит к недосчёту.
+- **Своя ReID-сеть, а не готовый backbone.** DeepSORT нужен признак внешнего вида, а готовые ReID-модели (OSNet, FastReID) обучены на людях или на других камерах и весят 2–25 млн параметров. Сеть `ReIDNet` (`src/traffic_cv/reid/model.py`) — 4 стадии из блоков с двумя depthwise-ветками (3×3 и 3×3 с dilation 2, то есть два масштаба), мягким выбором ветки по каналам и squeeze-excitation, затем GeM-пулинг и BNNeck. Две головы: эмбеддинг 128-d (cross-entropy по ID трека + batch-hard triplet) и классификатор car/bus/van/others (взвешенная cross-entropy). Вторая голова целит в слабое место детектора: путаницу van/car.
+- **Данные для ReID берутся из той же разметки.** ID трека DETRAC и есть личность машины: 75 тыс. кропов 128×128 по 4 746 трекам train, до 24 кропов на трек равномерно по времени, без сильно обрезанных и мелких (сторона < 16 px). Батчи P×K (32 трека × 4 кропа) нужны для triplet loss. Аугментации — albumentations (яркость, размытие, шум, JPEG) и `torchvision.transforms.v2` (RandomResizedCrop, flip, RandomErasing). Валидация — retrieval внутри видео: запрос — первый кроп трека, галерея — все кропы того же видео, кроме кадров ближе 2 секунд к запросу.
+- **DeepSORT написан по оригинальной статье:** Kalman в координатах (x, y, a, h), gating по Махаланобису (χ² 95%), каскад по давности потери трека, затем IoU для новых и только что потерянных. Та же логика повторена в Rust; на одинаковых детекциях Python и Rust дают одинаковые треки покадрово (тест `test_deepsort_rust_matches_python`).
+- **Своё CUDA-ядро препроцессинга.** На T4 препроцессинг Ultralytics занимает заметную часть кадра (5.1 мс на кадр целиком против 2.5 мс модели в TensorRT FP16). Ядро `src/traffic_cv/cuda/letterbox.cu` за один проход делает bilinear-resize, паддинг 114, BGR→RGB, /255 и HWC→CHW прямо из uint8-кадра; кадр уходит на GPU через pinned memory. Компилируется `nvcc` через `torch.utils.cpp_extension` при первом вызове, включается `--gpu-preprocess`. На машинах без NVIDIA тот же путь работает через операции torch.
+- **Nix для воспроизводимости Rust-сборки.** `flake.nix` даёт dev-shell (Python 3.11, uv, Rust, OpenCV, ONNX Runtime, libclang) и собирает `traffic-infer` с системным ONNX Runtime из nixpkgs: `ort` переведён на `api-27`, скачивание бинарников вынесено в фичу `download-ort`. Сборка и запуск проверены в контейнере `nixos/nix` (aarch64) и в CI (x86_64), счёт на демо-ролике совпадает.
 - **Обучение на Kaggle T4, всё остальное локально.** Метрики по эпохам уходят в MLflow на DagsHub, веса — в DVC сразу после обучения, чтобы не потерять их при обрыве сессии.
 
 ## Метрики
@@ -132,13 +142,27 @@
 
 | пайплайн | кадров/с | кадр p50, мс | кадр p95, мс | детектор p50, мс | трекер p50, мс | пиковая память, МБ | счёт in/out |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Python (Ultralytics + onnxruntime) | 21.8 | 43.5 | 46.5 | 38.3 | 0.34 | 687 | 23/16 |
-| **Rust** (ort + opencv) | **81.7** | **11.0** | **11.7** | **8.4** | **0.01** | **325** | 23/16 |
+| Python (Ultralytics + onnxruntime) | 25.6 | 38.3 | 41.0 | 37.6 | 0.30 | 715 | 23/16 |
+| **Rust** (ort + opencv) | **118.7** | **8.4** | **8.6** | **8.0** | **0.00** | **326** | 23/16 |
 
 - Совпадение: 99.6% рамок Python найдены в Rust (IoU ≥ 0.5, тот же класс), средний IoU 0.98, счёт на линии одинаковый.
-- Размеры: бинарник 18.9 МБ (ONNX Runtime слинкован статически). Docker-образ Rust — 248 МБ, Python с CUDA — 9.7 ГБ.
+- Размеры: бинарник 19.0 МБ (ONNX Runtime слинкован статически), из Nix — 1.5 МБ (ONNX Runtime подключается динамически). Docker-образ Rust — 248 МБ, Python с CUDA — 9.7 ГБ.
 - Основной выигрыш даёт не язык, а сборка ONNX Runtime: та же модель через `ort` считается за 8 мс даже в одном потоке, а через pip-пакет `onnxruntime` — за 30–39 мс. Обвязка вокруг модели (пре- и постобработка, трекер, отрисовка) в Python занимает около 13 мс на кадр, в Rust — около 3 мс.
-- Трекеры из Rust подключены к Python через PyO3 (`bytetrack-rs`, `sort-rs`). На всём test они дают те же MOTA и IDF1, что и Python-версии, и работают в 20 раз быстрее: [`reports/rust/trackers.md`](reports/rust/trackers.md).
+- Трекеры из Rust подключены к Python через PyO3 (`bytetrack-rs`, `sort-rs`, `deepsort-rs`). На всём test они дают те же MOTA и IDF1, что и Python-версии, и работают в 20 раз быстрее: [`reports/rust/trackers.md`](reports/rust/trackers.md).
+
+### Эффективность кода (Apple M5)
+
+Все ускорения проверены на совпадение результата: метрики, счёт и рамки те же, что до изменений.
+
+| что | было | стало | за счёт чего |
+| --- | --- | --- | --- |
+| Rust, весь пайплайн, кадров/с | 84 | **119** | вход и выход ONNX без копий, argmax по классам подряд в памяти, отдельные потоки чтения и записи видео, Kalman predict без перемножения 7×7, плоская матрица в венгерском алгоритме |
+| Python, `.pt` на MPS с записью видео, кадров/с | 64 | **85** | чтение кадров и кодирование видео в фоновых потоках, полупрозрачные оверлеи только по ROI |
+| Python, ONNX на CPU, кадров/с | 21.8 | **25.6** | то же |
+| подбор параметров трекеров на val, 96 конфигураций | 257 с | **48 с** | процессы вместо цикла и OpenBLAS в один поток на процесс (иначе 10 процессов × 10 потоков на матрицах 4×4 почти не продвигались) |
+| DeepSORT, мс на кадр | 0.83 (Python) | **0.10** (Rust через PyO3) | |
+
+В оценке трекинга разметка группируется по кадрам одной сортировкой (было O(кадры × строки)), кэш детекций хранится одним массивом вместо тысяч ключей npz, детекция идёт батчами с чтением кадров в потоках. Выбор линии подсчёта считается векторно по всем трекам сразу: 2.3 с на 40 видео.
 
 ## Ограничения
 
@@ -184,6 +208,15 @@ uv run dvc repro convert eda
 
 `notebooks/train_gpu.ipynb` — Kaggle или Colab. В секретах `DAGSHUB_USER` и `DAGSHUB_TOKEN`, затем Save & Run All. Ноутбук скачивает данные через DVC, обучает модели (`dvc repro -s train_baseline` / `train_finetune`), пишет метрики в MLflow на DagsHub и отправляет веса в DVC. Параметры обучения — `configs/train.yaml`.
 
+ReID-сеть обучается отдельно, тоже на Kaggle T4:
+
+```bash
+uv run python -m traffic_cv.reid.prepare
+kaggle kernels push -p notebooks/kaggle_reid --accelerator NvidiaTeslaT4
+```
+
+`prepare` режет кропы из YOLO-датасета в `data/processed/reid` (стадия DVC `reid_crops`). Ядро ждёт их в приватном Kaggle-датасете `traffic-cv-reid-crops` (tar каталога `reid`), обучает (`configs/reid.yaml`), экспортирует `reid.onnx`, а заодно собирает CUDA-ядро препроцессинга, гоняет его тест и бенчмарк на T4. Локально то же самое — `dvc repro -s train_reid`.
+
 ### 4. Оценка
 
 ```bash
@@ -195,6 +228,7 @@ uv run dvc repro -s compare_detection eval_tracking eval_counting
 ```bash
 uv run python -m traffic_cv.detection.evaluate --weights models/baseline.pt models/finetune.pt
 uv run python -m traffic_cv.tracking.evaluate --weights models/finetune.pt --trackers bytetrack sort
+uv run python -m traffic_cv.tracking.evaluate --weights models/finetune.pt --trackers deepsort --reid models/reid.onnx
 uv run python -m traffic_cv.events.evaluate --weights models/finetune.pt
 ```
 
@@ -203,7 +237,9 @@ uv run python -m traffic_cv.events.evaluate --weights models/finetune.pt
 ```bash
 uv run python run.py --video input.mp4 --model models/finetune.pt --line 0,324,960,324 --device 0
 uv run python run.py --video input.mp4 --model models/finetune_fp16.engine --line 0,324,960,324 \
-    --zone "480,380;960,380;960,540;480,540" --dwell 5 --tracker bytetrack
+    --zone "480,380;960,380;960,540;480,540" --dwell 5 --tracker bytetrack --gpu-preprocess
+uv run python run.py --video input.mp4 --model models/finetune.pt --line 0,324,960,324 \
+    --tracker deepsort --reid models/reid.onnx
 ```
 
 `--device`: `0` — NVIDIA GPU, `mps` — Apple GPU, `cpu`; без него Ultralytics выбирает CUDA, если она есть, иначе CPU. Для проверки без своих видео подойдёт демо-ролик `assets/demo.mp4`. Вместо файла можно передать последовательность кадров: `--video "data/raw/UA-DETRAC/DETRAC-Images/MVI_39031/img%05d.jpg"`. Результат в `outputs/<имя>/`: `video.mp4`, `events.csv`, `tracks.txt` (формат MOT) и `summary.json` со счётчиками и задержками. Линия задаётся как `x1,y1,x2,y2` в пикселях кадра. Направление `in` — переход на ту сторону, куда указывает нормаль слева направо вдоль линии (для горизонтальной линии слева направо — сверху вниз).
@@ -227,13 +263,26 @@ docker run --gpus all --rm -v $PWD/models:/app/models -v $PWD/outputs:/app/outpu
 
 Образ основан на `nvidia/cuda` с cuDNN; на x86_64 в него дополнительно ставятся `onnxruntime-gpu` и TensorRT, так что работают `.pt`, `.onnx` и `.engine`.
 
-### 8. Rust
+### 8. Nix
+
+```bash
+nix develop
+nix build .#traffic-infer
+nix run .#traffic-infer -- --video input.mp4 --model models/finetune.onnx --line 0,324,960,324
+nix build .#docker && docker load < result
+```
+
+`nix develop` даёт всё для Python и Rust сразу: `uv sync --all-extras`, а Rust внутри шелла собирается с `cargo build --release --no-default-features` (ONNX Runtime из nixpkgs). Пакеты собираются для x86_64-linux, aarch64-linux и aarch64-darwin.
+
+### 9. Rust
 
 ```bash
 cd rust-infer
 export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix llvm)/lib"
 cargo test -p traffic-core
 cargo run --release -- --video input.mp4 --model ../models/finetune.onnx --line 0,324,960,324 --out-dir ../outputs/rust
+cargo run --release -- --video input.mp4 --model ../models/finetune.onnx --line 0,324,960,324 \
+    --tracker deepsort --reid ../models/reid.onnx
 ```
 
 Строка с `DYLD_FALLBACK_LIBRARY_PATH` нужна только на macOS: без неё крейт `opencv` не находит `libclang` при сборке. Флаги `--ep cuda|tensorrt|coreml` включаются фичами при сборке (`cargo build --release --features tensorrt`). `--dump-dets` пишет детекции по кадрам для сверки с Python:
@@ -241,6 +290,8 @@ cargo run --release -- --video input.mp4 --model ../models/finetune.onnx --line 
 ```bash
 uv run python -m traffic_cv.export.compare_rust
 ```
+
+Вся сверка (сборка, прогон Rust и Python, сравнение) — одна стадия DVC: `uv run dvc repro -s rust_parity`.
 
 Rust-образ: `docker build -f docker/Dockerfile.rust -t traffic-cv-rust .` (248 МБ).
 
@@ -257,11 +308,13 @@ uv run python run.py --video input.mp4 --model models/finetune.pt --line 0,324,9
 ```
 configs/          параметры данных, обучения и линий подсчёта
 data/             raw (DETRAC) и processed (YOLO + MOT), под DVC
-src/traffic_cv/   data, detection, tracking, events, export, pipeline, viz
+src/traffic_cv/   data, detection, tracking, reid, cuda, events, export, pipeline, viz
 run.py            CLI
-notebooks/        обучение на Kaggle/Colab, экспорт TensorRT на Kaggle
+notebooks/        обучение на Kaggle/Colab, обучение ReID и бенчмарк CUDA, экспорт TensorRT на Kaggle
 reports/          EDA, детекция, трекинг, подсчёт, экспорт, Rust
-rust-infer/       core (трекеры, счётчик), infer (бинарник), py (PyO3)
+rust-infer/       core (ByteTrack, SORT, DeepSORT, счётчик), infer (бинарник + ReID), py (PyO3)
 docker/           Dockerfile (Python + CUDA) и Dockerfile.rust
+flake.nix         dev-shell, сборка Rust-бинарника и Docker-образа через Nix
+.github/          CI
 tests/            pytest
 ```

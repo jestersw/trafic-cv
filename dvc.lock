@@ -308,3 +308,53 @@ stages:
       hash: md5
       md5: 3ab2a305c75f92cb4a342e34923fb7ab
       size: 12532760
+  rust_parity:
+    cmd: cargo build --release --manifest-path rust-infer/Cargo.toml && 
+      rust-infer/target/release/traffic-infer --video 
+      data/raw/UA-DETRAC/DETRAC-Images/MVI_39031/img%05d.jpg --model 
+      models/finetune.onnx --line 0,324,960,324 --dump-dets --out-dir 
+      outputs/rust/MVI_39031 && python run.py --video 
+      data/raw/UA-DETRAC/DETRAC-Images/MVI_39031/img%05d.jpg --model 
+      models/finetune.onnx --line 0,324,960,324 --device cpu --out-dir 
+      outputs/python_onnx/MVI_39031 && python -m traffic_cv.export.compare_rust
+    deps:
+    - path: data/raw/UA-DETRAC/DETRAC-Images/MVI_39031
+      hash: md5
+      md5: 0dfb88c6de7377c53ad3ff70ea9c8480.dir
+      size: 132667716
+      nfiles: 1470
+    - path: models/finetune.onnx
+      hash: md5
+      md5: 68ec15e0dd73c12d4e7ce27ba4d5707b
+      size: 37932971
+    - path: rust-infer/Cargo.lock
+      hash: md5
+      md5: c74035d1873429ad95ba2c11f1fc3ff3
+      size: 28571
+    - path: rust-infer/core/src
+      hash: md5
+      md5: 6e767b9ca65630a1f7712d5ccb1298c1.dir
+      size: 39815
+      nfiles: 8
+    - path: rust-infer/infer/src
+      hash: md5
+      md5: 7d412b599c33d6871e8014a071393e08.dir
+      size: 26664
+      nfiles: 4
+    - path: src/traffic_cv/export/compare_rust.py
+      hash: md5
+      md5: 2fee8c53eb83f88f4eda3d331a7dd65e
+      size: 4734
+    - path: src/traffic_cv/pipeline.py
+      hash: md5
+      md5: 8bded0464e8103a9af1339821a8fdf5b
+      size: 7848
+    outs:
+    - path: reports/rust/compare.md
+      hash: md5
+      md5: ec03f923d65b73cf785b86e4e97dd4dd
+      size: 500
+    - path: reports/rust/parity.json
+      hash: md5
+      md5: 54d4fccff40a5ef3c50576e21e0361a2
+      size: 1771

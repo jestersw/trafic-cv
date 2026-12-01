@@ -10,12 +10,12 @@ stages:
       nfiles: 140231
     - path: src/traffic_cv/data/convert.py
       hash: md5
-      md5: 48d31d52bce962c9a677b8f806a8ba72
-      size: 10300
+      md5: 94458927ae281be4954d9e87b61a2409
+      size: 10301
     - path: src/traffic_cv/data/detrac.py
       hash: md5
-      md5: a3ce88824e11164c90a43f93f2532726
-      size: 2847
+      md5: 63d40425e0139ed104e6273c75ef4354
+      size: 3295
     - path: src/traffic_cv/data/split.py
       hash: md5
       md5: ce9a2bb6db08054d1d8a5a0b7e7e1ba8
@@ -96,9 +96,9 @@ stages:
       nfiles: 42347
     - path: src/traffic_cv/detection
       hash: md5
-      md5: 89fddf8f23a5f0ac86e9f3782d7673d7.dir
-      size: 9585
-      nfiles: 5
+      md5: e2ef723f9b40ad90ba61351a2cca0a72.dir
+      size: 12270
+      nfiles: 6
     params:
       configs/train.yaml:
         base:
@@ -135,9 +135,9 @@ stages:
       nfiles: 42347
     - path: src/traffic_cv/detection
       hash: md5
-      md5: 89fddf8f23a5f0ac86e9f3782d7673d7.dir
-      size: 9585
-      nfiles: 5
+      md5: e2ef723f9b40ad90ba61351a2cca0a72.dir
+      size: 12270
+      nfiles: 6
     params:
       configs/train.yaml:
         base:
@@ -408,11 +408,26 @@ stages:
       md5: efd32000ae7aca20e439ea23de243f39.dir
       size: 561187594
       nfiles: 115910
-    - path: src/traffic_cv/reid
+    - path: src/traffic_cv/reid/data.py
       hash: md5
-      md5: 2196d3a93a0ba9cebd0ded85e5d1b63a.dir
-      size: 32552
-      nfiles: 8
+      md5: 3d05b95ed9b119a87fed7d48c6f95814
+      size: 3888
+    - path: src/traffic_cv/reid/export.py
+      hash: md5
+      md5: 5f15e0c2a5e2a885ae358fa413cb282d
+      size: 2125
+    - path: src/traffic_cv/reid/metrics.py
+      hash: md5
+      md5: 945ff8f54d1996b156a9101627df9c42
+      size: 2200
+    - path: src/traffic_cv/reid/model.py
+      hash: md5
+      md5: 24ffd69c45a476a7cfa0e5b9f1197e4d
+      size: 5731
+    - path: src/traffic_cv/reid/train.py
+      hash: md5
+      md5: 5a0772e0e101b01ab0a2358e9f6904f4
+      size: 10498
     params:
       configs/reid.yaml:
         model:
@@ -486,3 +501,37 @@ stages:
       hash: md5
       md5: 498bcf4372b122cf62ba874c3b7d4923
       size: 383
+  tune_tracking:
+    cmd: python -m traffic_cv.tracking.tune --weights models/finetune.pt 
+      --mot-root data/processed/detrac/mot/val --dets-cache 
+      outputs/dets/finetune/val
+    deps:
+    - path: data/processed/detrac/mot/val
+      hash: md5
+      md5: 624b3295b14ae1bfacb6bebe8ed3a642.dir
+      size: 2911800
+      nfiles: 27
+    - path: data/raw/UA-DETRAC/DETRAC-Images
+      hash: md5
+      md5: f20c7f3810a3395a62bbf38bfd72600c.dir
+      size: 9842424283
+      nfiles: 140131
+    - path: models/finetune.pt
+      hash: md5
+      md5: ac7742f52a8738b89fb35783fc5377eb
+      size: 19155610
+    - path: src/traffic_cv/events
+      hash: md5
+      md5: 4c59eb442aba3547cb549a657e322ed7.dir
+      size: 18448
+      nfiles: 5
+    - path: src/traffic_cv/tracking
+      hash: md5
+      md5: e9033402d36ce9f9e8b303ec1186e5a6.dir
+      size: 36290
+      nfiles: 8
+    outs:
+    - path: reports/tracking/tuning_val.json
+      hash: md5
+      md5: fec9cd79423699449ecaef48f6712ac9
+      size: 27710

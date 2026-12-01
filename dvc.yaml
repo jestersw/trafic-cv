@@ -56,21 +56,6 @@ stages:
       - reports/detection/finetune.json:
           cache: false
 
-  train_finetune_v2:
-    cmd: python -m traffic_cv.detection.train --exp finetune_v2
-    deps:
-      - data/processed/detrac
-      - src/traffic_cv/detection
-    params:
-      - configs/train.yaml:
-          - base
-          - experiments.finetune_v2
-    outs:
-      - models/finetune_v2.pt
-    metrics:
-      - reports/detection/finetune_v2.json:
-          cache: false
-
   compare_detection:
     cmd: >-
       python -m traffic_cv.detection.evaluate
@@ -136,7 +121,11 @@ stages:
       && python -m traffic_cv.reid.export --weights models/reid.pt
     deps:
       - data/processed/reid
-      - src/traffic_cv/reid
+      - src/traffic_cv/reid/data.py
+      - src/traffic_cv/reid/model.py
+      - src/traffic_cv/reid/metrics.py
+      - src/traffic_cv/reid/train.py
+      - src/traffic_cv/reid/export.py
     params:
       - configs/reid.yaml:
           - model

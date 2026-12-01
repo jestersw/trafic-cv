@@ -114,3 +114,32 @@ def test_embedder_onnx_roundtrip(tmp_path):
     assert ea.shape == (2, 16) and pa.shape == (2, 4)
     np.testing.assert_allclose(ea, eb, atol=1e-4)
     assert with_embeddings(dets, frame, a).shape == (2, 22)
+
+
+def test_quantize_int8_keeps_tail_fp32(tmp_path):
+    pytest.importorskip("onnxruntime")
+    import onnx
+
+    from traffic_cv.reid.export import export_onnx
+    from traffic_cv.reid.quantize import FP32_TAIL, quantize, run, session
+
+    torch.manual_seed(0)
+    net = ReIDNet(num_ids=5, widths=(8, 16, 16, 32), depths=(1, 1, 1, 1), feat_dim=32, emb_dim=16)
+    ckpt = {
+        "state_dict": net.state_dict(),
+        "model": {"widths": [8, 16, 16, 32], "depths": [1, 1, 1, 1], "feat_dim": 32, "emb_dim": 16},
+        "num_ids": 5,
+        "classes": ["car", "bus", "van", "others"],
+        "size": 64,
+    }
+    torch.save(ckpt, tmp_path / "r.pt")
+    export_onnx(tmp_path / "r.pt", tmp_path / "r.onnx")
+    crops = np.random.default_rng(0).integers(0, 255, (64, 3, 64, 64), dtype=np.uint8)
+    quantize(tmp_path / "r.onnx", tmp_path / "q.onnx", crops, list(FP32_TAIL), batch=16)
+    g = onnx.load(str(tmp_path / "q.onnx"))
+    assert any(n.op_type == "QuantizeLinear" for n in g.graph.node)
+    assert {p.key for p in g.metadata_props} >= {"classes", "size"}
+    e32, _ = run(session(tmp_path / "r.onnx", 1), crops)
+    e8, _ = run(session(tmp_path / "q.onnx", 1), crops)
+    assert e8.shape == e32.shape
+    assert float((e32 * e8).sum(1).mean()) > 0.9

@@ -1,0 +1,123 @@
+{
+  "fp32": {
+    "size_mb": 6.84,
+    "ms_batch6": 16.342,
+    "ms_batch64": 169.11,
+    "retrieval": {
+      "queries": 2120,
+      "rank1": 0.3892,
+      "rank5": 0.5764,
+      "mAP": 0.3551
+    },
+    "classification": {
+      "accuracy": 0.9097,
+      "balanced_accuracy": 0.7893,
+      "recall": {
+        "car": 0.928,
+        "bus": 0.93,
+        "van": 0.7012,
+        "others": 0.5979
+      },
+      "precision": {
+        "car": 0.9786,
+        "bus": 0.8025,
+        "van": 0.5036,
+        "others": 0.4012
+      },
+      "confusion": [
+        [
+          27036,
+          505,
+          1255,
+          338
+        ],
+        [
+          44,
+          2645,
+          62,
+          93
+        ],
+        [
+          435,
+          70,
+          1382,
+          84
+        ],
+        [
+          111,
+          76,
+          45,
+          345
+        ]
+      ]
+    }
+  },
+  "int8": {
+    "size_mb": 2.62,
+    "ms_batch6": 10.898,
+    "ms_batch64": 107.538,
+    "retrieval": {
+      "queries": 2120,
+      "rank1": 0.3849,
+      "rank5": 0.5726,
+      "mAP": 0.3502
+    },
+    "classification": {
+      "accuracy": 0.9039,
+      "balanced_accuracy": 0.7915,
+      "recall": {
+        "car": 0.9216,
+        "bus": 0.9346,
+        "van": 0.6788,
+        "others": 0.6308
+      },
+      "precision": {
+        "car": 0.9786,
+        "bus": 0.7612,
+        "van": 0.5107,
+        "others": 0.3722
+      },
+      "confusion": [
+        [
+          26849,
+          671,
+          1188,
+          426
+        ],
+        [
+          43,
+          2658,
+          57,
+          86
+        ],
+        [
+          446,
+          85,
+          1338,
+          102
+        ],
+        [
+          98,
+          78,
+          37,
+          364
+        ]
+      ]
+    }
+  },
+  "cosine_mean": 0.9853,
+  "cosine_min": 0.939,
+  "class_agreement": 0.9841,
+  "calib_crops": 512,
+  "excluded": [
+    "/net/head",
+    "/net/pool",
+    "/net/embed",
+    "/net/bnneck",
+    "/net/cls_head",
+    "/net/ReduceL2",
+    "/net/Div",
+    "/net/Clip"
+  ],
+  "calib_method": "minmax"
+}

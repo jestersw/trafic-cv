@@ -457,3 +457,32 @@ stages:
       hash: md5
       md5: 0cf1e1463324d1db003b9d58a6bdb486
       size: 13937
+  quantize_reid:
+    cmd: python -m traffic_cv.reid.quantize
+    deps:
+    - path: data/processed/reid
+      hash: md5
+      md5: efd32000ae7aca20e439ea23de243f39.dir
+      size: 561187594
+      nfiles: 115910
+    - path: models/reid.onnx
+      hash: md5
+      md5: 85fbfd0dc173d2e039a54b930a44f4ad
+      size: 7168328
+    - path: src/traffic_cv/reid/quantize.py
+      hash: md5
+      md5: 17e762a7a66886c349b1480843d65891
+      size: 7540
+    outs:
+    - path: models/reid_int8.onnx
+      hash: md5
+      md5: 6c60528d533edfabb1fa744329098b40
+      size: 2748501
+    - path: reports/reid/quantize.json
+      hash: md5
+      md5: a60b1a821a4a36df578573d59301f882
+      size: 2065
+    - path: reports/reid/quantize.md
+      hash: md5
+      md5: 498bcf4372b122cf62ba874c3b7d4923
+      size: 383

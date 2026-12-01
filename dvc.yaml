@@ -148,6 +148,20 @@ stages:
       - reports/reid/metrics.json:
           cache: false
 
+  quantize_reid:
+    cmd: python -m traffic_cv.reid.quantize
+    deps:
+      - models/reid.onnx
+      - data/processed/reid
+      - src/traffic_cv/reid/quantize.py
+    outs:
+      - models/reid_int8.onnx
+      - reports/reid/quantize.md:
+          cache: false
+    metrics:
+      - reports/reid/quantize.json:
+          cache: false
+
   export_onnx:
     cmd: python -m traffic_cv.export.export --weights models/finetune.pt --formats onnx onnx-int8
     deps:
